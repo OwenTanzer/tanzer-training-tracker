@@ -55,7 +55,7 @@ try {
     await requested;
     await page.getByText('The device copy could not be stored.', {exact: false}).waitFor();
     assert(page.url().endsWith('/report/new'));
-    assert.equal(await page.getByText('Saved to server · device copy unavailable', {exact:true}).count(), 0);
+    assert.equal(await page.getByText('Saved to server · device copy unavailable', {exact:true}).filter({visible:true}).count(), 0);
     if (mode === 'offline') {
       assert.equal(remote.reports.length, 0);
       console.log('PASS', width, mode, 'unconfirmed save retains form and warning');
@@ -70,7 +70,7 @@ try {
       await page.getByRole('button', {name: 'Save Log', exact:true}).click();
     }
     await page.waitForURL('**/dog/dog-1');
-    await page.getByText('Saved to server · device copy unavailable', {exact:true}).waitFor();
+    await page.getByText('Saved to server · device copy unavailable', {exact:true}).filter({visible:true}).waitFor();
     assert.equal(remote.reports.length, 1);
     assert.equal(remote.reports[0].notes, mode === 'edit-during-ack' ? 'Latest unsent notes' : 'Test log');
     await page.getByRole('link', {name: '+ New Training Log', exact:true}).waitFor();
