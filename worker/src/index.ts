@@ -1,3 +1,4 @@
+import { notify, saveFeedback } from './feedback';
 import { legacySessionDate } from '../../shared/sessionDate';
 import { isTrainerSince, trainerSinceFromIso } from '../../shared/trainerSince';
 import { generateId, generateToken, hashPasscode, sessionExpiry, verifyPasscode } from './auth';
@@ -808,7 +809,10 @@ async function handleGetPhoto(request: Request, env: Env, key: string): Promise<
 }
 
 export default {
-  async fetch(request: Request, env: Env): Promise<Response> {
+  async scheduled(_event: ScheduledEvent, env: Env) {
+    await notify(env).catch(() => console.warn('Feedback delivery deferred'));
+  },
+  async fetch(request: Request, env: Env, ctx?: ExecutionContext): Promise<Response> {
     const { pathname } = new URL(request.url);
     const { method } = request;
 
@@ -828,6 +832,15 @@ export default {
       }
       if (pathname === '/api/login' && method === 'DELETE') {
         return await handleLogout(request, env);
+      }
+      if (pathname === '/api/feedback' && method === 'POST') {
+        const author = await requireAuth(request, env);
+        if (author instanceof Response) return author;
+        const result = await saveFeedback(request, env, author);
+        if (!result.id) return errorResponse(request, env,
+          result.status === 429 ? 'Report limit reached. Try again in an hour.' : 'Could not save report.', result.status);
+        ctx?.waitUntil(notify(env, result.id).catch(() => console.warn('Feedback delivery deferred')));
+        return json(request, env, { id: result.id });
       }
       if (pathname === '/api/data' && method === 'GET') {
         return await handleGetData(request, env);

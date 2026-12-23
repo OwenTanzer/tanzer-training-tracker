@@ -1,3 +1,4 @@
+import { Feedback } from './components/Feedback';
 import { DeferredRecoveryBanner, SyncIndicator, SyncRecovery } from './components/SyncRecovery';
 import { useEffect, useState } from 'react';
 import { Link, Route, Routes, useNavigate } from 'react-router-dom';
@@ -136,6 +137,7 @@ function App() {
     return (
       <div className="min-h-screen flex flex-col items-center justify-center gap-3 p-6 text-center bg-white dark:bg-gray-900">
         <p className="text-red-500">{hydrateError}</p>
+        <Feedback recovery />
         <button
           onClick={() => setHydrateAttempt(attempt => attempt + 1)}
           className="rounded-md bg-sky-500 px-4 py-2 text-sm font-medium text-white hover:bg-sky-600"
@@ -234,6 +236,7 @@ function App() {
           </button>
         </div>
       </header>
+      <Feedback />
       <SyncIndicator />
       <DeferredRecoveryBanner />
       <Routes>

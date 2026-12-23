@@ -37,6 +37,13 @@ jobs:
         env:
           CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
 
+      - name: Restrict feedback email to the approved reviewers
+        run: node configure-email.mjs
+        env:
+          FEEDBACK_FROM: ${{ secrets.FEEDBACK_FROM }}
+          FEEDBACK_OWNER: ${{ secrets.FEEDBACK_OWNER }}
+          FEEDBACK_REVIEWER: ${{ secrets.FEEDBACK_REVIEWER }}
+
       - name: Deploy Worker
         run: npx wrangler deploy
         env:
