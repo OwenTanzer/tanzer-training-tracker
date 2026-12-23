@@ -12,11 +12,12 @@ function ReportForm({ token, recovery }: { token: string; recovery: boolean }) {
   const [state, setState] = useState<'idle' | 'sending' | 'saved' | 'failed' | 'limited'>('idle');
   const attempt = useRef<{ payload: string; id: string } | null>(null);
   const busy = state === 'sending';
+  const [opened, setOpened] = useState(false);
 
   return (
-    <details className="mx-auto w-full max-w-lg rounded-lg bg-sky-50 text-left text-sky-950 dark:bg-sky-950 dark:text-sky-50">
+    <details onToggle={event => { if (event.currentTarget.open) setOpened(true); }} className="mx-auto w-full max-w-lg rounded-lg bg-sky-50 text-left text-sky-950 dark:bg-sky-950 dark:text-sky-50">
       <summary className="cursor-pointer px-4 py-3 text-sm font-semibold">User Feedback &amp; Bug Reports</summary>
-      <form className="px-4 pb-4" onChange={() => setState('idle')} onSubmit={async event => {
+      {opened && <form className="px-4 pb-4" onChange={() => setState('idle')} onSubmit={async event => {
         event.preventDefault();
         if (busy) return;
         const form = event.currentTarget;
@@ -67,7 +68,7 @@ function ReportForm({ token, recovery }: { token: string; recovery: boolean }) {
           {state === 'failed' && 'We couldn’t confirm the save. Check your connection and retry before leaving this page.'}
           {state === 'limited' && 'Report limit reached. Try again in an hour.'}
         </p>
-      </form>
+      </form>}
     </details>
   );
 }
