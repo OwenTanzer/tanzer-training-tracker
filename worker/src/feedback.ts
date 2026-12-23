@@ -27,29 +27,34 @@ export async function saveFeedback(request: Request, env: Env, author: string) {
   return { status: 200, id };
 }
 
-// Leases prevent concurrent delivery on retries. No author or free text leaves D1.
-export async function notify(env: Env, target?: string) {
-  if (!env.FEEDBACK_WEBHOOK) return;
-  const url = new URL(env.FEEDBACK_WEBHOOK);
-  if (url.origin !== 'https://discord.com' || !url.pathname.startsWith('/api/webhooks/')) return;
-  url.searchParams.set('wait', 'true');
-  const row = await env.DB.prepare(`
-    UPDATE feedback SET next_attempt = unixepoch()+600, attempts = attempts+1
-    WHERE id = (SELECT id FROM feedback WHERE next_attempt <= unixepoch()
-      AND (? IS NULL OR id = ?) ORDER BY next_attempt, created_at LIMIT 1)
+// Only the fixed slot names below enter SQL. Never select report text or author.
+async function deliver(db: D1Database, email: SendEmail, from: string, to: string,
+  slot: 'owner' | 'reviewer', target?: string) {
+  const row = await db.prepare(`
+    UPDATE feedback SET ${slot}_next = unixepoch()+600, ${slot}_attempts = ${slot}_attempts+1
+    WHERE id = (SELECT id FROM feedback WHERE ${slot}_next <= unixepoch()
+      AND (? IS NULL OR id = ?) ORDER BY ${slot}_next, created_at LIMIT 1)
     RETURNING id, kind
   `).bind(target ?? null, target ?? null).first<{ id: string; kind: string }>();
   if (!row) return;
-  const response = await fetch(url, {
-    method: 'POST', redirect: 'manual', headers: { 'Content-Type': 'application/json' },
-    body: JSON.stringify({
-      content: 'Training Tracker · ' + (row.kind === 'bug' ? 'Bug report' : 'Feedback') + ' · ' + row.id,
-      allowed_mentions: { parse: [] },
-    }),
+  const kind = row.kind === 'bug' ? 'Bug report' : 'Feedback';
+  const receipt = await email.send({
+    from, to,
+    subject: 'Training Tracker · ' + kind + ' · ' + row.id,
+    text: 'A new report is ready for review.\nReport ID ' + row.id,
   });
-  if (!response.ok) return;
-  const receipt = await response.json<{ id?: string }>();
-  if (typeof receipt.id !== 'string' || !receipt.id) return;
-  await env.DB.prepare('UPDATE feedback SET receipt = ?, next_attempt = NULL WHERE id = ?')
-    .bind(receipt.id, row.id).run();
+  if (!receipt?.messageId) return;
+  await db.prepare(`UPDATE feedback SET ${slot}_receipt = ?, ${slot}_next = NULL WHERE id = ?`)
+    .bind(receipt.messageId, row.id).run();
+}
+
+export async function notify(env: Env, target?: string) {
+  const { DB, FEEDBACK_EMAIL: mail, FEEDBACK_FROM: from,
+    FEEDBACK_OWNER: owner, FEEDBACK_REVIEWER: reviewer } = env;
+  if (!mail || !from || !owner || !reviewer || owner === reviewer) return;
+  const results = await Promise.allSettled([
+    deliver(DB, mail, from, owner, 'owner', target),
+    deliver(DB, mail, from, reviewer, 'reviewer', target),
+  ]);
+  if (results.some(result => result.status === 'rejected')) console.warn('Feedback email deferred');
 }

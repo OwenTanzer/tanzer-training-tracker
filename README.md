@@ -53,16 +53,21 @@ per hour. A matching receipt confirms storage only. Unconfirmed drafts and
 their retry IDs stay in memory while the form is mounted. Closing the page
 discards them. Training records and offline sync use their original paths.
 
-Before release, confirm a private Owen/Chej Discord destination and existing
-Worker quota. Configure FEEDBACK_WEBHOOK as an API Worker secret only.
-Without it, alerts remain pending. The alert contains only the kind and ID.
-Authorized D1 operators can look up a report by ID in the feedback table.
-Do not copy report contents to public issues. A 15-minute cron retries one
-due alert per run. Delivery is at least once, so if a provider response is
-lost, reconcile repeated alerts by ID. Verify a synthetic message and match
-its Discord ID to feedback.receipt before relying on delivery.
+Use the existing Cloudflare account only after confirming an approved sender,
+both verified destinations and included quota. Set repository Actions secrets
+FEEDBACK_FROM, FEEDBACK_OWNER and FEEDBACK_REVIEWER for the sender and the two
+approved inboxes respectively. The deployment runner adds a restricted email
+binding to its ephemeral configuration. Never commit the rendered file.
+Without configuration, reports remain queued. No new Gmail access is needed.
+
+Each email contains only the report type and ID. Authorized D1 operators can
+look up the matching feedback row by ID. Never paste reports in public issues.
+The Worker tries each recipient separately and retries one due report per
+recipient every 15 minutes. The owner_receipt and reviewer_receipt fields
+record provider acceptance. A lost acknowledgement can cause a duplicate.
+Reconcile by report ID and verify actual inbox delivery before relying on alerts.
 
 Run npm test, then node --test tests/feedback.worker.cjs after npm ci in both
-the root and worker directories. The latter uses local D1 and intercepts
-outbound requests. Run node tests/feedback.browser.mjs with Playwright WebKit
-installed (PLAYWRIGHT_MODULE can point to the Playwright package).
+the root and worker directories. The latter checks local D1 without an email
+binding. Run node tests/feedback.browser.mjs with Playwright WebKit installed
+(PLAYWRIGHT_MODULE can point to the Playwright package).

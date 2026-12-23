@@ -75,9 +75,13 @@ CREATE TABLE IF NOT EXISTS feedback (
   description TEXT NOT NULL,
   screen TEXT,
   created_at INTEGER NOT NULL DEFAULT (unixepoch()),
-  next_attempt INTEGER DEFAULT 0,
-  attempts INTEGER NOT NULL DEFAULT 0,
-  receipt TEXT
+  owner_next INTEGER DEFAULT 0,
+  owner_attempts INTEGER NOT NULL DEFAULT 0,
+  owner_receipt TEXT,
+  reviewer_next INTEGER DEFAULT 0,
+  reviewer_attempts INTEGER NOT NULL DEFAULT 0,
+  reviewer_receipt TEXT
 );
-CREATE INDEX IF NOT EXISTS feedback_queue ON feedback(next_attempt);
+CREATE INDEX IF NOT EXISTS feedback_owner_queue ON feedback(owner_next);
+CREATE INDEX IF NOT EXISTS feedback_reviewer_queue ON feedback(reviewer_next);
 CREATE INDEX IF NOT EXISTS feedback_author ON feedback(instructor_id, created_at);

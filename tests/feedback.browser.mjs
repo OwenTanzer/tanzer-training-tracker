@@ -23,7 +23,8 @@ try {
         reports.push(req.postDataJSON());
         if (reports.length === 1) return route.abort();
         if (reports.length === 2) return route.fulfill({ status: 500, json: {} });
-        if (reports.length === 3) return route.fulfill({ json: { id: 'wrong' } });
+        if (reports.length === 3) return route.fulfill({ status: 404, json: { error: 'Not found' } });
+        if (reports.length === 4) return route.fulfill({ json: { id: 'wrong' } });
         return route.fulfill({ json: { id: reports.at(-1).id } });
       }
       if (url.pathname.includes('account')) return route.fulfill({ json: session });
@@ -43,14 +44,14 @@ try {
     await form.locator('textarea').fill('Synthetic fixture');
     if (width === 390) await form.locator('input').check();
     assert.ok(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth));
-    for (let index = 0; index < 3; index++) {
+    for (let index = 0; index < 4; index++) {
       await page.getByRole('button', { name: index ? 'Retry report' : 'Send report' }).click();
       await page.getByText(/couldn’t confirm/).waitFor();
       assert.equal(await page.locator('textarea[name=description]').inputValue(), 'Synthetic fixture');
     }
     await page.getByRole('button', { name: 'Retry report' }).click();
     await page.getByText(/Report saved/).waitFor();
-    assert.equal(reports.length, 4);
+    assert.equal(reports.length, 5);
     for (const report of reports) assert.deepEqual(report, {
       id: reports[0].id, kind: 'bug', description: 'Synthetic fixture',
       ...(width === 390 ? { screen: 'recovery' } : {}),
