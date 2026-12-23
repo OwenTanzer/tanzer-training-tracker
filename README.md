@@ -44,3 +44,25 @@ https://tanzer.systems/trainingtracker via a Worker route on the
 `.github/workflows/deploy-worker.yml`. Both require a `CLOUDFLARE_API_TOKEN`
 repository secret; the frontend deploy additionally needs that token to have
 permission to edit Worker routes on the `tanzer.systems` zone.
+
+### User feedback and bug reports
+
+Signed-in users can open a form under the header or on the recovery screens.
+POST /api/feedback stores a separate D1 row, limited to ten reports per account
+per hour. A matching receipt confirms storage only. Unconfirmed drafts and
+their retry IDs stay in memory while the form is mounted. Closing the page
+discards them. Training records and offline sync use their original paths.
+
+Before release, confirm a private Owen/Chej Discord destination and existing
+Worker quota. Configure FEEDBACK_WEBHOOK as an API Worker secret only.
+Without it, alerts remain pending. The alert contains only the kind and ID.
+Authorized D1 operators can look up a report by ID in the feedback table.
+Do not copy report contents to public issues. A 15-minute cron retries one
+due alert per run. Delivery is at least once, so if a provider response is
+lost, reconcile repeated alerts by ID. Verify a synthetic message and match
+its Discord ID to feedback.receipt before relying on delivery.
+
+Run npm test, then node --test tests/feedback.worker.cjs after npm ci in both
+the root and worker directories. The latter uses local D1 and intercepts
+outbound requests. Run node tests/feedback.browser.mjs with Playwright WebKit
+installed (PLAYWRIGHT_MODULE can point to the Playwright package).

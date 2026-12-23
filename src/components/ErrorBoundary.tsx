@@ -1,3 +1,4 @@
+import { Feedback } from './Feedback';
 import { Component, type ErrorInfo, type ReactNode } from 'react';
 import { logError } from '../lib/diagnostics';
 
@@ -26,6 +27,7 @@ export class ErrorBoundary extends Component<Props, State> {
         <div className="max-w-md mx-auto p-6 text-center space-y-3">
           <p className="text-2xl">🐕‍🦺💥</p>
           <h1 className="text-lg font-semibold">Something went wrong</h1>
+          <Feedback recovery />
           <p className="text-sm text-gray-500">{this.state.error.message}</p>
           <a
             href={`${import.meta.env.BASE_URL}diagnostics`}

@@ -225,3 +225,13 @@ export async function uploadPhoto(blob: Blob): Promise<{ url: string; key: strin
     return await response.json();
   } finally { clearTimeout(timeout); }
 }
+
+export async function submitFeedback(token: string, body: {
+  id: string;
+  kind: 'bug' | 'feedback';
+  description: string;
+  screen?: 'tracker' | 'recovery';
+}) {
+  const receipt = await request<{ id: string }>('/api/feedback', { method: 'POST', token, body });
+  if (receipt?.id !== body.id) throw new Error('Missing feedback receipt');
+}

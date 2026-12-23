@@ -66,3 +66,18 @@ CREATE TABLE IF NOT EXISTS dog_transfers (
 -- dog already been passed to this exact target instructor?"
 CREATE INDEX IF NOT EXISTS idx_dog_transfers_source_dog
   ON dog_transfers (source_dog_id, target_instructor_id);
+
+-- Feedback and pending notification are committed in the same row.
+CREATE TABLE IF NOT EXISTS feedback (
+  id TEXT PRIMARY KEY,
+  instructor_id TEXT NOT NULL REFERENCES instructors(id),
+  kind TEXT NOT NULL,
+  description TEXT NOT NULL,
+  screen TEXT,
+  created_at INTEGER NOT NULL DEFAULT (unixepoch()),
+  next_attempt INTEGER DEFAULT 0,
+  attempts INTEGER NOT NULL DEFAULT 0,
+  receipt TEXT
+);
+CREATE INDEX IF NOT EXISTS feedback_queue ON feedback(next_attempt);
+CREATE INDEX IF NOT EXISTS feedback_author ON feedback(instructor_id, created_at);

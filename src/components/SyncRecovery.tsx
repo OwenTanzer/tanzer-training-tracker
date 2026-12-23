@@ -1,3 +1,4 @@
+import { Feedback } from './Feedback';
 import { useState } from 'react';
 import { deferSyncRecovery, resumeSyncRecovery, useDeferredRecoveryCount, useActiveDocumentServerConfirmed, resolveSyncConflict, retrySync, useSyncConflicts, useSyncStatus } from '../data/store';
 import type { Conflict } from '../lib/sync';
@@ -31,6 +32,7 @@ export function SyncRecovery() {
   const deviceRecovery = conflict.source === 'device';
   return <main className="mx-auto max-w-2xl space-y-4 p-4">
     <h1 className="text-xl font-semibold">Your changes need attention</h1>
+    <Feedback recovery />
     <section className="space-y-2 rounded border border-sky-300 p-3">
       <button disabled={continuing} className="rounded bg-sky-600 px-4 py-3 font-medium text-white disabled:opacity-50" onClick={async () => {
         setContinuing(true);
