@@ -5,7 +5,7 @@ export type Document = Record<string, unknown>;
 export type Conflict = { collection: string; id?: string; local: unknown; remote: unknown; deletionBlocked?: boolean; folderMovesOnly?: boolean; source?: 'device' };
 export type Snapshot = { blob: Document; updatedAt: string };
 export type Envelope = { base: Document; local: Document; revision: string | null; batchId: string; recoveries?: { base: Document; local: Document }[]; deferred?: { base: Document; local: Document }[] };
-export type Status = 'idle' | 'syncing' | 'synced' | 'pending' | 'conflict' | 'storage-error' | 'auth';
+export type Status = 'idle' | 'syncing' | 'synced' | 'pending' | 'conflict' | 'storage-error' | 'auth' | 'rejected';
 export const copy = <T,>(value: T): T => JSON.parse(JSON.stringify(value)) as T;
 export function equal(a: unknown, b: unknown): boolean {
   if (a === b) return true;
@@ -111,6 +111,42 @@ export function applyChoice(blob: Document, conflict: Conflict, value: unknown) 
     blob[conflict.collection] = [...list.filter(x => recordKey(conflict.collection, x) !== conflict.id), ...(value === undefined ? [] : [value])];
   }
 }
+export type DeferredPreview =
+  | { kind: 'matched' | 'unreadable' }
+  | { kind: 'conflict'; conflict: Conflict }
+  | { kind: 'changes'; changes: Conflict[] };
+
+// Simulate the same ordered recovery without consuming branches, writing
+// storage, or promoting old edits into the automatic upload queue.
+function previewDeferred(current: Document, branches: NonNullable<Envelope['deferred']>): DeferredPreview {
+  try {
+    let next = current;
+    for (const branch of branches) {
+      if ([branch.base, branch.local].some(value => !value || typeof value !== 'object' || Array.isArray(value))) {
+        return { kind: 'unreadable' };
+      }
+      if (equal(branch.base, branch.local)) continue;
+      const result = merge(branch.base, branch.local, next);
+      if (result.conflicts.length) return { kind: 'conflict', conflict: result.conflicts[0] };
+      next = result.blob;
+    }
+    const changes: Conflict[] = [];
+    for (const collection of new Set([...Object.keys(current), ...Object.keys(next)])) {
+      const before = current[collection], after = next[collection];
+      if (equal(before, after)) continue;
+      if (records(before) && records(after)) {
+        const old = new Map(before.map(r => [r.id, r])), updated = new Map(after.map(r => [r.id, r]));
+        for (const id of new Set([...old.keys(), ...updated.keys()])) {
+          if (!equal(old.get(id), updated.get(id))) changes.push({ collection, id, local: updated.get(id), remote: old.get(id) });
+        }
+      } else changes.push({ collection, local: after, remote: before });
+    }
+    return changes.length ? { kind: 'changes', changes } : { kind: 'matched' };
+  } catch {
+    return { kind: 'unreadable' };
+  }
+}
+
 export interface SyncIO {
   read(): Promise<Snapshot>;
   write(blob: Document, revision: string): Promise<{ updatedAt: string }>;
@@ -145,6 +181,15 @@ export class SyncEngine {
   envelope(): Envelope { return { base: this.base, local: this.local, revision: this.revision, batchId: this.batchId,
     ...(this.recoveries.length ? { recoveries: copy(this.recoveries) } : {}),
     ...(this.deferred.length ? { deferred: copy(this.deferred) } : {}) }; }
+  private previewCache?: { local: Document; branches: NonNullable<Envelope['deferred']>; preview: DeferredPreview };
+  deferredPreview(): DeferredPreview | null {
+    if (!this.deferred.length) return null;
+    const cached = this.previewCache;
+    if (cached && cached.local === this.local && cached.branches === this.deferred) return cached.preview;
+    const preview = previewDeferred(this.local, this.deferred);
+    this.previewCache = { local: this.local, branches: this.deferred, preview };
+    return preview;
+  }
   deferredCount(): number { return this.deferred.length; }
   confirmedRecord(collection: string, id: string, expected: unknown): boolean {
     const records = this.lastConfirmed.blob[collection];
@@ -171,16 +216,23 @@ export class SyncEngine {
   }
   // Wait for a sync already in flight so a review that is tapped mid-upload is
   // carried out rather than discarded.
-  async resumeRecovery(): Promise<boolean> {
+  async resumeRecovery(expected?: DeferredPreview): Promise<boolean> {
     if (this.running) await this.running;
     if (this.stopped || this.conflicts.length || !this.deferred.length) return false;
+    const preview = this.deferredPreview();
+    if (!preview || preview.kind === 'matched' || preview.kind === 'unreadable') return false;
+    // A refresh while the user is reading must never turn Review into Apply.
+    if (expected && !equal(expected, preview)) return false;
     const previous = this.envelope();
     this.recoveries.push(...copy(this.deferred)); this.deferred = [];
     if (!this.persist()) {
       this.recoveries = copy(previous.recoveries ?? []); this.deferred = copy(previous.deferred ?? []);
       this.io.persist(this.envelope()); this.emit(); return false;
     }
-    if (this.recover()) { this.persist(); this.emit(); void this.flush(); }
+    if (this.recover()) {
+      this.status = 'pending';
+      this.persist(); this.emit(); void this.flush();
+    }
     return true;
   }
   // Resolve pending work from a previous page before comparing with the server.
@@ -297,10 +349,12 @@ export class SyncEngine {
   }
   private failed(err: unknown) {
     const code = (err as { status?: number }).status;
-    this.status = code === 401 ? 'auth' : 'pending';
+    const rejected = code === 400 || code === 422 || code === 428;
+    this.status = code === 401 ? 'auth' : rejected && this.status === 'syncing' ? 'rejected' : 'pending';
     this.persist(); this.emit();
-    this.io.diagnostic('Sync pending', `status ${code ?? 'network'}; pending batch ${this.batchId}`);
-    if (code !== 401 && code !== 400 && code !== 422 && code !== 428) {
+    const event = this.status === 'rejected' ? 'Save rejected' : this.activeDocumentConfirmed() ? 'Refresh failed' : 'Sync pending';
+    this.io.diagnostic(event, `status ${code ?? 'network'}; batch ${this.batchId}`);
+    if (code !== 401 && !rejected) {
       this.timer = setTimeout(() => void this.flush(), Math.min(60000, 1000 * 2 ** Math.min(this.failures++, 6)));
     }
   }

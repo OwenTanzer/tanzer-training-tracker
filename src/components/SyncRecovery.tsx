@@ -1,6 +1,6 @@
 import { Feedback } from './Feedback';
 import { useState } from 'react';
-import { deferSyncRecovery, resumeSyncRecovery, useDeferredRecoveryCount, useActiveDocumentServerConfirmed, resolveSyncConflict, retrySync, useSyncConflicts, useSyncStatus } from '../data/store';
+import { deferSyncRecovery, resumeSyncRecovery, useDeferredPreview, useActiveDocumentServerConfirmed, resolveSyncConflict, retrySync, useSyncConflicts, useSyncStatus } from '../data/store';
 import type { Conflict } from '../lib/sync';
 
 function versionLabel(value: unknown): string {
@@ -42,7 +42,7 @@ export function SyncRecovery() {
       }}>{continuing ? 'Opening app…' : 'Continue to app'}</button>
       <p className="text-sm">Open the app using the last server data already loaded. Every earlier unsynced change is set aside for later review. You can continue even if device storage or the network is unavailable.</p>
     </section>
-    <p>{deviceRecovery ? 'An earlier page and another tab saved different pending changes. Review both versions before choosing. Neither version is a server confirmation.' : 'This record changed in two different ways. Review both versions before choosing.'}</p>
+    <p>{deviceRecovery ? 'Compare the earlier copy with the current version before choosing.' : 'This record changed in two different ways. Review both versions before choosing.'}</p>
     {status === 'storage-error' && <p role="status" className="text-sm text-amber-700">Device storage is unavailable. You can still continue into the app.</p>}
     {message && <p role="status">{message}</p>}
     <button disabled={retrying} className="rounded border px-3 py-2" onClick={() => { setRetrying(true); void retrySync().finally(() => setRetrying(false)); }}>Retry recovery</button>
@@ -50,14 +50,14 @@ export function SyncRecovery() {
     {conflict.deletionBlocked && <p>New or changed records still depend on this item. Keep it here so those records remain accessible; you can review and remove them in the app afterward.</p>}
     <div className="grid gap-4 sm:grid-cols-2">
       {(['local', 'remote'] as const).map(side => <section key={side} className="min-w-0 rounded-xl border p-3">
-        <h2 className="mb-3 font-semibold">{deviceRecovery ? (side === 'local' ? 'Earlier page’s version' : 'Other tab’s saved version') : (side === 'local' ? 'This device’s version' : 'Server version')}</h2>
+        <h2 className="mb-3 font-semibold">{deviceRecovery ? (side === 'local' ? 'Earlier version' : 'Current version') : (side === 'local' ? 'This device’s version' : 'Server version')}</h2>
         <div className="max-h-72 overflow-auto"><Version value={conflict[side]} /></div>
         <button disabled={conflict.deletionBlocked && conflict[side] === undefined} onClick={() => setChoice({ side, conflict })} className="mt-3 rounded bg-sky-600 px-3 py-2 text-white">Use this version</button>
       </section>)}
     </div>
     {choice && !currentChoice && <p role="status">The versions changed. Review them again before choosing.</p>}
     {currentChoice && <div className="space-y-2 rounded border p-3">
-      <p>Keep {deviceRecovery ? (currentChoice === 'local' ? 'the earlier page’s' : 'the other tab’s saved') : (currentChoice === 'local' ? 'this device’s' : 'the server')} version? The competing version will not be used for this record.</p>
+      <p>Keep {deviceRecovery ? (currentChoice === 'local' ? 'the earlier' : 'the current') : (currentChoice === 'local' ? 'this device’s' : 'the server')} version? The competing version will not be used for this record.</p>
       <button className="rounded bg-sky-600 px-3 py-2 text-white" onClick={() => { const stored = resolveSyncConflict(0, currentChoice, conflict); setChoice(null); if (!stored) setMessage('The choice was not stored. Both versions remain available. Continue to the app now, or retry recovery later.'); }}>Confirm choice</button>
       <button className="ml-3 px-3 py-2" onClick={() => setChoice(null)}>Cancel</button>
     </div>}
@@ -68,28 +68,82 @@ export function SyncIndicator() {
   const serverConfirmed = useActiveDocumentServerConfirmed();
   const labels = {
     idle: '', synced: 'Saved to server', syncing: 'Syncing…', pending: 'Saved on this device · awaiting sync',
+    rejected: 'Server declined this save. Check your edits.',
     conflict: 'Changes need attention', 'storage-error': 'Not saved on this device · keep this page open', auth: 'Sign in to sync saved changes',
   };
-  const label = status === 'storage-error' && serverConfirmed ? 'Saved to server · device copy unavailable' : labels[status];
+  const storageOnly = status === 'storage-error' && serverConfirmed;
+  const refreshOnly = status === 'pending' && serverConfirmed;
+  const label = storageOnly ? 'Device copy unavailable · keep this page open'
+    : refreshOnly ? 'Couldn’t refresh · no current edits waiting' : labels[status];
   const retryable = ['pending', 'storage-error'].includes(status);
   // Reserve the longest status at the actual font size and viewport width.
   // Changing a sync label or showing Retry must never move the training list.
-  const possibleLabels = [...Object.values(labels), 'Saved to server · device copy unavailable'];
+  const possibleLabels = [...Object.values(labels), 'Device copy unavailable · keep this page open', 'Couldn’t refresh · no current edits waiting'];
   return <div className="flex items-center gap-2 border-b border-gray-200 px-4 py-2 text-xs dark:border-gray-700">
     <div className="grid min-w-0 flex-1">
       {possibleLabels.map(text => <span key={text} aria-hidden="true" className="invisible col-start-1 row-start-1">{text || '\u00a0'}</span>)}
       <span role="status" className="col-start-1 row-start-1">{label}</span>
     </div>
-    <button disabled={!retryable} tabIndex={retryable ? 0 : -1} aria-hidden={!retryable} className={`shrink-0 underline ${retryable ? '' : 'invisible'}`} onClick={() => void retrySync()}>Retry sync</button>
+    <button disabled={!retryable} tabIndex={retryable ? 0 : -1} aria-hidden={!retryable} className={`w-20 shrink-0 underline ${retryable ? '' : 'invisible'}`} onClick={() => void retrySync()}>
+      {storageOnly ? 'Retry storage' : refreshOnly ? 'Refresh' : 'Retry sync'}
+    </button>
   </div>;
 }
 // A full-width strip under the header: the header row is already at its width
 // budget on a 320px phone, and a status-line button there wrapped to four lines.
+function Comparison({ change }: { change: Conflict }) {
+  return <details className="my-2 break-words">
+    <summary>{change.collection} · {versionLabel(change.local ?? change.remote)}</summary>
+    <h3 className="font-semibold">Earlier version</h3>
+    <Version value={change.local} />
+    <h3 className="font-semibold">Current version</h3>
+    <Version value={change.remote} />
+  </details>;
+}
+
 export function DeferredRecoveryBanner() {
-  const deferred = useDeferredRecoveryCount();
-  if (!deferred) return null;
-  return <div className="border-b border-sky-200 bg-sky-50 px-4 py-2 text-sm text-sky-900 dark:border-sky-800 dark:bg-sky-950 dark:text-sky-100">
-    <span>Earlier changes are set aside and haven’t synced.</span>
-    <button className="ml-2 font-medium underline" onClick={() => void resumeSyncRecovery()}>Review earlier changes</button>
+  const preview = useDeferredPreview();
+  const status = useSyncStatus();
+  const [busy, setBusy] = useState(false);
+  const [expanded, setExpanded] = useState(false);
+  const [failed, setFailed] = useState(false);
+  if (!preview || preview.kind === 'matched') return null;
+  if (preview.kind === 'unreadable') return <p role="alert" className="p-3">
+    Earlier changes couldn’t be read. Keep this browser’s data and contact support.
+  </p>;
+
+  async function openReview() {
+    if (!preview || busy) return;
+    setBusy(true);
+    setFailed(false);
+    try {
+      const opened = await resumeSyncRecovery(preview);
+      setFailed(!opened);
+    } catch {
+      setFailed(true);
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  const compare = preview.kind === 'conflict';
+  const button = 'min-h-11 rounded border border-current px-3 font-medium disabled:opacity-60';
+  return <div className="space-y-2 border-b border-sky-200 bg-sky-50 px-4 py-2 text-sm text-sky-900 dark:border-sky-800 dark:bg-sky-950 dark:text-sky-100">
+    <p>Earlier changes are waiting for your review.</p>
+    <button type="button" className={button} disabled={busy}
+      onClick={() => compare ? void openReview() : setExpanded(!expanded)}>
+      {busy ? 'Opening review…' : expanded && !compare ? 'Close review' : 'Review earlier changes'}
+    </button>
+    {failed && <div role="alert">
+      {status === 'storage-error'
+        ? 'Device storage is unavailable. Compare the copies below. Keep this page open and retry after freeing space.'
+        : 'Couldn’t start review. Check the current copies and try again.'}
+    </div>}
+    {failed && preview.kind === 'conflict' && <Comparison change={preview.conflict} />}
+    {expanded && preview.kind === 'changes' && <div>
+      <p>Applying these changes will update the current records and start syncing.</p>
+      {preview.changes.map((change, i) => <Comparison key={i} change={change} />)}
+      <button type="button" className={button} disabled={busy} onClick={() => void openReview()}>Apply earlier changes</button>
+    </div>}
   </div>;
 }

@@ -315,3 +315,77 @@ test('new records reach server even when continuation cannot persist locally', a
     assert.equal((e.envelope().deferred![0].local.dogs as any[])[0].name, 'Phone');
   } finally { h.stop(); }
 });
+
+test('unchanged and already applied branches stay intact without a pending review or write', async () => {
+  const current = { reports: [], dogs: [{ id: 'd', name: 'Current' }] };
+  const h = harness(current);
+  try {
+    const saved = { base: current, local: current, revision: 'r0', batchId: 'stale',
+      deferred: [{ base: empty(), local: current }, { base: empty(), local: empty() }] };
+    const engine = h.create(saved);
+    assert.equal(engine.deferredPreview()?.kind, 'matched');
+    assert.equal(await engine.resumeRecovery(), false);
+    assert.deepEqual(engine.envelope(), saved);
+    assert.equal(h.writes(), 0);
+  } finally { h.stop(); }
+});
+
+test('review cannot silently apply a deferred edit if refresh removes the conflict mid-tap', async () => {
+  const original = { reports: [], dogs: [{ id: 'd', name: 'Original' }] };
+  const current = { reports: [], dogs: [{ id: 'd', name: 'Current' }] };
+  const h = harness(current);
+  try {
+    const deferred = [{ base: original, local: { reports: [], dogs: [{ id: 'd', name: 'Earlier' }] } }];
+    const engine = h.create({ base: current, local: current, revision: 'r0', batchId: 'race', deferred });
+    const preview = engine.deferredPreview()!;
+    assert.equal(preview.kind, 'conflict');
+    h.external(original);
+    const refreshing = engine.flush(), review = engine.resumeRecovery(preview);
+    await refreshing;
+    assert.equal(await review, false);
+    assert.equal(engine.deferredPreview()?.kind, 'changes');
+    assert.deepEqual(engine.envelope().deferred, deferred);
+    assert.equal(h.writes(), 0);
+  } finally { h.stop(); }
+});
+
+test('unreadable history cannot enter the active document or prevent ordinary reads', async () => {
+  const h = harness();
+  try {
+    const saved = { base: empty(), local: empty(), revision: 'r0', batchId: 'bad',
+      deferred: [{ base: empty(), local: [] as unknown as Document }] };
+    const engine = h.create(saved);
+    assert.equal(engine.deferredPreview()?.kind, 'unreadable');
+    assert.equal(await engine.resumeRecovery(), false);
+    await engine.flush();
+    assert.deepEqual(engine.envelope().deferred, saved.deferred);
+    assert.equal(h.writes(), 0);
+  } finally { h.stop(); }
+});
+
+test('an older profile review keeps newer retirement metadata and separate earned credit', async () => {
+  // Opaque metadata exercises the record merge without prescribing a Dog schema.
+  const original = { id: 'dog', name: 'Original' };
+  const retired = { ...original, retired: true, retirementReason: 'General', graduated: true };
+  const credit = { id: 'earned', dogId: 'dog', checklistItemId: 'skill', completed: true };
+  const base = { dogs: [original], completions: [] };
+  const current = { dogs: [retired], completions: [] };
+  const local = { dogs: [{ ...original, name: 'Earlier' }], completions: [credit] };
+  const h = harness(current);
+  try {
+    const engine = h.create({ base: current, local: current, revision: 'r0', batchId: 'old-profile', deferred: [{ base, local }] });
+    assert.equal(engine.deferredPreview()?.kind, 'conflict');
+    assert.equal(await engine.resumeRecovery(), true);
+    assert.equal(await engine.deferRecovery(), true);
+    assert.deepEqual(engine.local, current);
+    assert.deepEqual(engine.envelope().deferred, [{ base, local }]);
+    assert.equal(h.writes(), 0);
+    const reopened = h.create(h.saved());
+    assert.equal(await reopened.resumeRecovery(), true);
+    assert.deepEqual(reopened.conflicts[0].remote, retired);
+    assert.equal(reopened.resolve(0, 'remote'), true);
+    await reopened.flush();
+    assert.deepEqual(h.remote(), { dogs: [retired], completions: [credit] });
+    assert.equal(h.writes(), 1);
+  } finally { h.stop(); }
+});

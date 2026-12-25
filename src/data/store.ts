@@ -1,5 +1,5 @@
 import { isRetired } from '../lib/retirement';
-import { SyncEngine, copy, equal, type Conflict, type Document, type Envelope, type Status } from '../lib/sync';
+import { SyncEngine, copy, equal, type Conflict, type DeferredPreview, type Document, type Envelope, type Status } from '../lib/sync';
 import { dogStatistics, milestoneStatistics, type MilestoneStats } from '../lib/milestoneAnalytics';
 import {
   isFutureSessionDate,
@@ -108,7 +108,7 @@ export function resolveSyncConflict(index: number, side: 'local' | 'remote', exp
   return engine?.resolve(index, side) ?? false;
 }
 export async function deferSyncRecovery() { return await engine?.deferRecovery() ?? false; }
-export async function resumeSyncRecovery() { return await engine?.resumeRecovery() ?? false; }
+export async function resumeSyncRecovery(expected?: DeferredPreview) { return await engine?.resumeRecovery(expected) ?? false; }
 export function isReportServerConfirmed(report: TrainingReport): boolean {
   return engine?.confirmedRecord('reports', report.id, report) ?? false;
 }
@@ -118,7 +118,7 @@ export function useReportServerConfirmed(report: TrainingReport | null): boolean
 export function useActiveDocumentServerConfirmed(): boolean {
   return useSyncExternalStore(subscribe, () => engine?.activeDocumentConfirmed() ?? false);
 }
-export function useDeferredRecoveryCount() { return useSyncExternalStore(subscribe, () => engine?.deferredCount() ?? 0); }
+export function useDeferredPreview() { return useSyncExternalStore(subscribe, () => engine?.deferredPreview() ?? null); }
 export async function getSyncRecoveryBackup() {
   if (!engine || !currentInstructorId) throw new Error('Sign in to the original account.');
   const owner = currentInstructorId, generationAtStart = generation;

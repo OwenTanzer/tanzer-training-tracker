@@ -72,7 +72,7 @@ try {
     if (mode === 'storage-failure') {
       await page.evaluate(() => { Storage.prototype.setItem = window.originalSetItem; });
       // Retry persistence after storage is restored before the reopen check.
-      await page.getByRole('button', { name: 'Retry sync', exact: true }).click();
+      await page.getByRole('button', { name: 'Retry storage', exact: true }).click();
       await page.getByRole('status').filter({ hasText: /^Saved to server$/ }).waitFor();
     }
     await page.reload();
