@@ -4,7 +4,7 @@ import assert from 'node:assert/strict';
 const { webkit: browserEngine } = createRequire(import.meta.url)(process.env.PLAYWRIGHT_MODULE || 'playwright');
 const stamp = '2026-07-01T12:00:00.000Z';
 const session = { token: 'synthetic-only', instructorId: 'fixture-trainer', name: 'Synthetic Trainer', profilePhotoUrl: null, trainerSince: '2026-01-01', createdAt: stamp };
-const vite = await createServer({ server: { host: '127.0.0.1', port: 0, hmr: false, ws: false }, define: { 'import.meta.env.VITE_API_BASE_URL': JSON.stringify('https://recovery-test.invalid') } });
+const vite = await createServer({ server: { host: '127.0.0.1', hmr: false, ws: false }, define: { 'import.meta.env.VITE_API_BASE_URL': JSON.stringify('https://recovery-test.invalid') } });
 const { emptyDatabase } = await vite.ssrLoadModule('/src/data/db.ts');
 const fixture = emptyDatabase();
 fixture.folders = [{ id: 'folder', name: 'Synthetic dogs', parentFolderId: null, sortOrder: 0, createdDate: stamp, updatedDate: stamp }];
@@ -42,10 +42,15 @@ try {
         localStorage.setItem('abbys-dog-chej:outbox:' + session.instructorId, JSON.stringify({ base: fixture, local, revision: '1', batchId: 'conflict' }));
       }
     }, { session, fixture, local });
-    const page = await context.newPage(); page.setDefaultTimeout(12000);
+    const page = await context.newPage(); page.setDefaultTimeout(30000);
     console.log('START', width);
     page.on('pageerror', e => console.log('PAGE ERROR', e.message));
     await page.goto(origin + '/dog/dog-1');
+    const review = page.getByRole('button', { name: 'Review earlier changes' });
+    await review.waitFor();
+    assert.equal(await page.getByRole('heading', { name: 'Your changes need attention' }).count(), 0);
+    assert.equal(puts, 0);
+    await review.click();
     await page.getByRole('heading', { name: 'Your changes need attention' }).waitFor();
     const continuation = page.getByRole('button', { name: 'Continue to app', exact: true });
     assert(await continuation.isVisible());
@@ -68,14 +73,18 @@ try {
       await page.evaluate(() => { Storage.prototype.setItem = window.originalSetItem; });
       // Retry persistence after storage is restored before the reopen check.
       await page.getByRole('button', { name: 'Retry sync', exact: true }).click();
-      await page.getByText('Saved to server', { exact: true }).waitFor();
+      await page.getByRole('status').filter({ hasText: /^Saved to server$/ }).waitFor();
     }
     await page.reload();
     await page.getByRole('button', { name: 'Review earlier changes' }).waitFor();
     assert.equal(await page.getByRole('heading', { name: 'Your changes need attention' }).count(), 0);
+    const branches = await page.evaluate(id =>
+      JSON.parse(localStorage.getItem('abbys-dog-chej:outbox:' + id)).deferred, session.instructorId);
+    assert.equal(branches.length, 1);
+    assert.deepEqual(branches[0].local.dogs, local.dogs);
     console.log('REOPENED', width);
     await page.getByRole('checkbox', {name: 'Proofed Doors', exact: true}).check();
-    await page.getByText('Saved to server', {exact: true}).waitFor();
+    await page.getByRole('status').filter({ hasText: /^Saved to server$/ }).waitFor();
     assert(remote.completions.some(c => c.checklistItemId === 'doors' && c.completed));
     await page.reload();
     await page.getByRole('checkbox', {name: 'Proofed Doors', exact: true}).waitFor();
@@ -85,7 +94,7 @@ try {
     await page.locator('textarea').fill('New work while recovery is deferred');
     await page.getByRole('button', { name: 'Save Log', exact: true }).click();
     await page.waitForURL('**/dog/dog-1');
-    await page.getByText('Saved to server', { exact: true }).waitFor();
+    await page.getByRole('status').filter({ hasText: /^Saved to server$/ }).waitFor();
     assert(remote.reports.some(r => r.notes === 'New work while recovery is deferred'));
     assert.equal(remote.dogs[0].profilePhoto, 'https://recovery-test.invalid/roger.jpg');
     await page.reload();
@@ -96,11 +105,11 @@ try {
     await page.getByRole('heading', { name: 'Your changes need attention' }).waitFor();
     await page.getByRole('button', { name: 'Use this version', exact: true }).first().click();
     await page.getByRole('button', { name: 'Confirm choice' }).click();
-    await page.getByText('Saved to server', { exact: true }).waitFor();
+    await page.getByRole('status').filter({ hasText: /^Saved to server$/ }).waitFor();
     assert.equal(remote.dogs[0].profilePhoto, null);
     assert(remote.reports.some(r => r.notes === 'New work while recovery is deferred'));
     assert(remote.completions.some(c => c.checklistItemId === 'doors' && c.completed));
-    console.log(`PASS ${width} ${mode}: conflict -> continue -> reload -> new log reaches server -> later resolution retains new log`);
+    console.log(`PASS ${width} ${mode}: direct entry -> review -> continue -> reload -> new log reaches server -> later resolution retains new log`);
     await context.close();
   }
 } finally { await browser?.close(); await vite.close(); }

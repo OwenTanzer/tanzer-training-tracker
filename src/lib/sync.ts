@@ -157,7 +157,10 @@ export class SyncEngine {
   async deferRecovery(): Promise<boolean> {
     if (this.stopped) return false;
     if (!this.conflicts.length) return true;
-    this.deferred.push({ base: copy(this.base), local: copy(this.local) }, ...copy(this.recoveries));
+    // Reopening a review and continuing again must not accumulate unchanged
+    // copies of the entire server document alongside the original edits.
+    if (!equal(this.base, this.local)) this.deferred.push({ base: copy(this.base), local: copy(this.local) });
+    this.deferred.push(...copy(this.recoveries));
     this.recoveries = [];
     this.base = copy(this.lastConfirmed.blob); this.local = copy(this.lastConfirmed.blob);
     this.revision = this.lastConfirmed.updatedAt; this.batchId = crypto.randomUUID();

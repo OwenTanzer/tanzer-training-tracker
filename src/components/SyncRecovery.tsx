@@ -89,7 +89,7 @@ export function DeferredRecoveryBanner() {
   const deferred = useDeferredRecoveryCount();
   if (!deferred) return null;
   return <div className="border-b border-sky-200 bg-sky-50 px-4 py-2 text-sm text-sky-900 dark:border-sky-800 dark:bg-sky-950 dark:text-sky-100">
-    <span>Earlier changes are saved on this device, not on the server.</span>
+    <span>Earlier changes are set aside and haven’t synced.</span>
     <button className="ml-2 font-medium underline" onClick={() => void resumeSyncRecovery()}>Review earlier changes</button>
   </div>;
 }
