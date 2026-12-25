@@ -1,5 +1,5 @@
 import { useState } from 'react';
-import { useNavigate, useParams } from 'react-router-dom';
+import { Link, useNavigate, useParams } from 'react-router-dom';
 import { Breadcrumbs } from '../components/Breadcrumbs';
 import { DogCard } from '../components/DogCard';
 import { FolderCard } from '../components/FolderCard';
@@ -30,6 +30,7 @@ export function FolderView() {
   const allFolders = useFolders();
   const childFolders = useChildFolders(folderId);
   const dogs = useDogsInFolder(folderId ?? '');
+  const retired = useDogsInFolder(folderId ?? '', true);
   const pinnedFolderId = usePinnedFolderId();
   const isPinned = !!folder && pinnedFolderId === folder.id;
   const [newFolderName, setNewFolderName] = useState('');
@@ -189,7 +190,7 @@ export function FolderView() {
             Dogs
           </h2>
           {dogs.length === 0 && (
-            <p className="text-sm text-gray-400">No dogs in this folder yet.</p>
+            <p className="text-sm text-gray-400">{retired.length ? 'All dogs in this folder are retired.' : 'No dogs in this folder yet.'}</p>
           )}
           <ReorderableList
             items={dogs}
@@ -205,6 +206,16 @@ export function FolderView() {
               />
             )}
           />
+          {retired.length > 0 && (
+            <details key={folderId}>
+              <summary className="cursor-pointer py-3 font-medium">Retired dogs ({retired.length})</summary>
+              {retired.map((dog) => (
+                <Link className="block break-words rounded-lg border p-3" key={dog.id} to={`/dog/${dog.id}`}>
+                  {dog.name} · View or restore
+                </Link>
+              ))}
+            </details>
+          )}
           <form onSubmit={handleAddDog} className="flex gap-2 pt-2">
             <input
               value={newDogName}

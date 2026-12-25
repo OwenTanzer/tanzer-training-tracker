@@ -1,3 +1,4 @@
+import { isRetired } from './retirement.ts';
 import type { Dog, DogMilestoneCompletion, MilestoneOutcomeAttempt, MilestoneTemplate } from '../types.ts';
 import { outcomeOptions } from './outcomeConfig.ts';
 
@@ -61,7 +62,8 @@ export function dogStatistics(dogs: readonly Dog[]) {
   const all = [...dogs].sort((a, b) => a.name.localeCompare(b.name));
   const lists = {
     all,
-    active: all.filter((dog) => !dog.graduated && !dog.released),
+    active: all.filter((dog) => !dog.graduated && !dog.released && !isRetired(dog)),
+    retired: all.filter(isRetired),
     graduated: all.filter((dog) => dog.graduated),
     released: all.filter((dog) => dog.released),
   };

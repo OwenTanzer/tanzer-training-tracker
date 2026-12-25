@@ -1,3 +1,4 @@
+import { isRetired } from '../lib/retirement';
 import { SyncEngine, copy, equal, type Conflict, type Document, type Envelope, type Status } from '../lib/sync';
 import { dogStatistics, milestoneStatistics, type MilestoneStats } from '../lib/milestoneAnalytics';
 import {
@@ -653,9 +654,9 @@ export function setPinnedFolder(folderId: string | null): boolean {
 
 // ---- Dogs ----
 
-export function useDogsInFolder(folderId: string): Dog[] {
+export function useDogsInFolder(folderId: string, retired = false): Dog[] {
   return useDatabase()
-    .dogs.filter((d) => d.folderId === folderId)
+    .dogs.filter((d) => d.folderId === folderId && isRetired(d) === retired)
     .sort((a, b) => a.sortOrder - b.sortOrder);
 }
 
@@ -737,9 +738,15 @@ export async function transferDogToInstructor(
 }
 
 export function reorderDogs(folderId: string, orderedIds: string[]): void {
+  // Reorder only visible slots so restored dogs keep their place.
+  const slots = db.dogs
+    .filter((dog) => dog.folderId === folderId && !isRetired(dog))
+    .map((dog) => dog.sortOrder)
+    .sort((a, b) => a - b);
+  if (slots.length !== orderedIds.length) return;
   orderedIds.forEach((id, index) => {
-    const dog = db.dogs.find((d) => d.id === id && d.folderId === folderId);
-    if (dog) dog.sortOrder = index;
+    const dog = db.dogs.find((d) => d.id === id && d.folderId === folderId && !isRetired(d));
+    if (dog) dog.sortOrder = slots[index];
   });
   notify();
   logEvent('Dogs reordered', `folder ${folderId}`);
@@ -1753,7 +1760,6 @@ export function useTrainerHistoryStats(): TrainerHistoryStats {
 
     const graduatedDogs = dogs.filter((d) => d.graduated).length;
     const releasedDogs = dogs.filter((d) => d.released).length;
-    const activeDogs = dogs.filter((d) => !d.graduated && !d.released).length;
 
     const dogStats = dogStatistics(dogs);
     const successRateOverall = dogStats.overall;
@@ -1784,7 +1790,7 @@ export function useTrainerHistoryStats(): TrainerHistoryStats {
 
     return {
       totalDogs: dogs.length,
-      activeDogs,
+      activeDogs: dogStats.lists.active.length,
       graduatedDogs,
       releasedDogs,
       recentlyWorkedDogs,

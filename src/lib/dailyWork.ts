@@ -1,9 +1,12 @@
+import { isRetired } from './retirement.ts';
+import type { Dog } from '../types.ts';
+
 export interface DatedDogSession {
   dogId: string;
   sessionDate: string;
 }
 
-export interface AssignableDog {
+export interface AssignableDog extends Pick<Dog, 'retirements'> {
   released: boolean;
   graduated: boolean;
   passBackCopies: readonly unknown[];
@@ -30,7 +33,7 @@ export function dailyWorkLevel(count: number): DailyWorkLevel {
 }
 
 export function isCurrentlyAssigned(dog: AssignableDog): boolean {
-  return !dog.released && !dog.graduated && dog.passBackCopies.length === 0;
+  return !isRetired(dog) && !dog.released && !dog.graduated && dog.passBackCopies.length === 0;
 }
 
 export function isDogNeedingAttention(

@@ -54,6 +54,7 @@ export interface DogPassBackLink {
 }
 
 export interface Dog {
+  retirements?: { retiredAt: string; reason: string | null; restoredAt: string | null }[];
   id: string;
   name: string;
   profilePhoto: string | null;
