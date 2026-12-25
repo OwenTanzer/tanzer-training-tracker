@@ -219,8 +219,16 @@ export async function hydrateFromServer(instructorId: string, token: string | nu
   db = copy(initial.local) as unknown as Database;
   sharedReports = (remote?.sharedReports ?? []) as SharedReportView[];
   hydrated = true;
-  if (remote) engine.reconcile({ blob: documentOf(serverBlob!), updatedAt: remote.updatedAt });
-  else if (engine.recover()) {
+  if (remote && serverBlob) {
+    engine.reconcile({ blob: documentOf(serverBlob), updatedAt: remote.updatedAt });
+    // Only on entry, with a fresh server snapshot. Keep the entire pending
+    // branch for explicit review instead of choosing either profile version.
+    // Leave deletions, mixed conflicts and in-session review on the normal path.
+    if (engine.conflicts.length && engine.conflicts.every(c =>
+      c.collection === 'dogs' && c.id !== undefined && c.local != null && c.remote != null &&
+      serverBlob.dogs.some(dog => dog.id === c.id)
+    )) void engine.deferRecovery();
+  } else if (engine.recover()) {
     engine.status = 'pending'; engine.persist();
     db = copy(engine.local) as unknown as Database; syncStatus = engine.status;
   }

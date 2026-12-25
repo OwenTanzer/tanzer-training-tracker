@@ -313,3 +313,65 @@ test('retry snapshot describes latest submitted fields, not the previous report 
   assert.equal(store.isReportServerConfirmed(latest.report), true);
   assert.equal(remote.reports.filter(r => r.id === 'same-log').length, 1);
 });
+
+test('profile conflicts open on server data even when the device cannot save the deferral', async () => {
+  const dog = await setup();
+  offline = true;
+  store.updateDog(dog.id, { name: 'Device edit' });
+  await store.retrySync();
+  store.resetLocalStore();
+  offline = false;
+  remote.dogs[0].name = 'Server edit';
+  const before = ++revision;
+  failStorage = true;
+  await store.hydrateFromServer('abby');
+  assert.equal(store.getSyncState().status, 'storage-error');
+  assert.equal(store.getSyncState().conflicts.length, 0);
+  assert.equal(store.getSyncState().blob.dogs[0].name, 'Server edit');
+  assert.equal(revision, before);
+  assert.ok(storage.get('abbys-dog-chej:outbox:abby')?.includes('Device edit'));
+  failStorage = false;
+  await store.retrySync();
+  assert.equal(await store.resumeSyncRecovery(), true);
+  assert.equal(store.getSyncState().conflicts.length, 1);
+  // Closing the page mid-review must not put the prompt back in front of the app.
+  store.resetLocalStore();
+  await store.hydrateFromServer('abby');
+  assert.equal(store.getSyncState().conflicts.length, 0);
+  assert.equal(await store.resumeSyncRecovery(), true);
+  const conflict = store.getSyncState().conflicts[0];
+  assert.equal((conflict.local as { name: string }).name, 'Device edit');
+  assert.equal((conflict.remote as { name: string }).name, 'Server edit');
+  assert.equal(revision, before);
+});
+
+test('entry still requires review when the server deleted an edited dog', async () => {
+  const dog = await setup();
+  offline = true;
+  store.updateDog(dog.id, { name: 'Device edit' });
+  await store.retrySync();
+  store.resetLocalStore();
+  offline = false;
+  remote.dogs = [];
+  revision++;
+  await store.hydrateFromServer('abby');
+  assert.equal(store.getSyncState().conflicts[0].id, dog.id);
+  assert.equal(store.getSyncState().conflicts[0].remote, undefined);
+});
+
+test('a conflicting training log keeps mixed changes in review on entry', async () => {
+  const dog = await setup();
+  store.createReport(input(dog.id), 'practice-log');
+  await store.retrySync();
+  store.resetLocalStore();
+  const base = structuredClone(remote);
+  const local = structuredClone(base);
+  local.dogs[0].name = 'Device edit';
+  local.reports[0].notes = 'Device note';
+  storage.set('abbys-dog-chej:outbox:abby', JSON.stringify({ base, local, revision: String(revision), batchId: 'mixed' }));
+  remote.dogs[0].name = 'Server edit';
+  remote.reports[0].notes = 'Server note';
+  revision++;
+  await store.hydrateFromServer('abby');
+  assert.deepEqual(store.getSyncState().conflicts.map(c => c.collection).sort(), ['dogs', 'reports']);
+});
