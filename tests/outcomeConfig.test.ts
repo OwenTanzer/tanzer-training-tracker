@@ -60,7 +60,7 @@ test('per-milestone denominator counts current dogs once, includes excluded dogs
   const dogStats = dogStatistics(dogs);
   assert.equal(dogStats.refined.percent, 100);
   assert.equal(dogStats.overall.percent, 50);
-  assert.deepEqual(Object.values(dogStats.lists).map((list) => list.length), [3, 1, 1, 1]);
+  assert.deepEqual(Object.values(dogStats.lists).map((list) => list.length), [3, 1, 0, 1, 1]);
 });
 test('retired outcomes remain in charts; unknown/no decisions never become Placement Ready', () => {
   const stats = milestoneStatistics([{ id: 'a' }, { id: 'b' }], [milestone({ allowedOutcomes: [] })], [completion('a', 'no'), completion('b', null)], []);

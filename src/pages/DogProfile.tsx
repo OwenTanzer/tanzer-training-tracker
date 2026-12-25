@@ -1,3 +1,4 @@
+import { DogRetirement } from '../components/DogRetirement';
 import { MilestoneOutcomeSelect } from '../components/MilestoneOutcomeSelect';
 import { outcomeLabel } from '../lib/outcomeConfig';
 import {
@@ -937,6 +938,7 @@ export function DogProfile() {
           {photoError && <p className="text-xs text-red-500">{photoError}</p>}
         </div>
       </div>
+      <DogRetirement key={`retirement-${dog.id}`} dog={dog} />
       {editingGraduationDate && (
         <form
           onSubmit={handleGraduationDateSubmit}

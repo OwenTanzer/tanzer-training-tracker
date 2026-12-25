@@ -1,3 +1,4 @@
+import { isRetired } from '../lib/retirement';
 import { MilestoneOutcomeChart } from '../components/MilestoneOutcomeChart';
 import { calendarDateAtLocalNoon } from '../../shared/sessionDate';
 import { formatTrainerSince } from '../../shared/trainerSince';
@@ -86,7 +87,7 @@ export function TrainerHistory() {
   const session = useSession();
   const [refinedRate, setRefinedRate] = useState(true);
   const [dogList, setDogList] = useState<keyof typeof stats.dogLists | null>(null);
-  const listLabels = { all: 'All dogs', active: 'Active dogs', graduated: 'Graduated dogs', released: 'Released dogs' };
+  const listLabels = { all: 'All dogs', active: 'Active dogs', retired: 'Retired dogs', graduated: 'Graduated dogs', released: 'Released dogs' };
   const toggleList = (list: keyof typeof stats.dogLists) => setDogList((current) => current === list ? null : list);
   const pinnedFolderId = usePinnedFolderId();
   const pinnedFolder = useFolder(pinnedFolderId);
@@ -209,7 +210,7 @@ export function TrainerHistory() {
             </Link>
           </div>
           {pinnedDogs.length === 0 ? (
-            <p className="text-sm text-gray-400">No dogs in this folder yet.</p>
+            <p className="text-sm text-gray-400">No dogs to show. See Retired dogs below.</p>
           ) : (
             <div className="grid grid-cols-2 gap-2 sm:grid-cols-4">
               {pinnedDogs.map((dog) => (
@@ -259,6 +260,7 @@ export function TrainerHistory() {
             onClick={() => toggleList('graduated')}
           />
           <StatTile icon={<LogOut className="h-5 w-5" />} label="Released" value={stats.releasedDogs} onClick={() => toggleList('released')} />
+          <StatTile icon={<PawPrint className="h-5 w-5" />} label="Retired dogs" value={stats.dogLists.retired.length} onClick={() => toggleList('retired')} />
         </div>
         <p className="text-xs text-gray-500">Tap a category to see its dogs.</p>
         {dogList && (
@@ -271,6 +273,7 @@ export function TrainerHistory() {
                   <Link to={`/dog/${dog.id}`} className="flex items-center justify-between gap-2 rounded-xl border border-gray-200 p-3 text-sm hover:border-sky-400 dark:border-gray-700">
                     <span className="font-medium">{dog.name}</span>
                     <span className="text-xs text-gray-500">
+                      {isRetired(dog) && 'Retired · '}
                       {dog.graduated ? (dog.graduatedDate ? `Graduated ${calendarDateAtLocalNoon(dog.graduatedDate).toLocaleDateString()}` : 'Graduated') : dog.released ? 'Released' : dog.currentPhase}
                     </span>
                   </Link>
@@ -314,7 +317,7 @@ export function TrainerHistory() {
         </div>
         <SuccessRateCard rate={activeSuccessRate} />
         <p className="text-xs text-gray-400">
-          Graduated ÷ (graduated + released). Dogs still in progress aren't counted either way.
+          Graduated ÷ (graduated + released). Retirement alone counts neither way. Recorded graduations and releases still count.
           {refinedRate && ' Refined omits dogs marked "Excluded from Success Rate."'}
         </p>
       </section>
