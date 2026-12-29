@@ -1,3 +1,4 @@
+import { isRetired } from '../lib/retirement';
 import { useState } from 'react';
 import { Link, useNavigate, useParams } from 'react-router-dom';
 import { Breadcrumbs } from '../components/Breadcrumbs';
@@ -30,7 +31,7 @@ export function FolderView() {
   const allFolders = useFolders();
   const childFolders = useChildFolders(folderId);
   const dogs = useDogsInFolder(folderId ?? '');
-  const retired = useDogsInFolder(folderId ?? '', true);
+  const retired = dogs.filter(isRetired);
   const pinnedFolderId = usePinnedFolderId();
   const isPinned = !!folder && pinnedFolderId === folder.id;
   const [newFolderName, setNewFolderName] = useState('');
@@ -190,7 +191,7 @@ export function FolderView() {
             Dogs
           </h2>
           {dogs.length === 0 && (
-            <p className="text-sm text-gray-400">{retired.length ? 'All dogs in this folder are retired.' : 'No dogs in this folder yet.'}</p>
+            <p className="text-sm text-gray-400">No dogs in this folder yet.</p>
           )}
           <ReorderableList
             items={dogs}

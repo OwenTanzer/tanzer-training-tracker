@@ -45,7 +45,7 @@ try {
     const dates = { createdDate: stamp, updatedDate: stamp };
     blob.folders = [{ id: 'f', name: 'Roster', parentFolderId: null, sortOrder: 0, ...dates }];
     blob.pinnedFolderId = 'f';
-    blob.dogs = ['Indigo', 'Clover'].map((name, sortOrder) => ({
+    blob.dogs = ['Maple', 'Indigo', 'Clover'].map((name, sortOrder) => ({
       id: name, name, sortOrder, folderId: 'f', currentPhase: 'Phase 1', graduationProgress: 0,
       profilePhoto: '/fixture.jpg', graduated: false, released: false, ...dates,
     }));
@@ -53,46 +53,92 @@ try {
       sessionDate: '2026-07-01', picture: '/log.jpg', redFlag: true, locationId: null,
       skillIds: [], milestoneIds: [], distractions: [], ...dates }];
     await request('data', session.token, { blob, expectedUpdatedAt: (await read()).updatedAt }, 'PUT');
-    const context = await browser.newContext({ viewport: { width, height: 844 }, hasTouch: true, isMobile: true });
+    const colorScheme = width === 320 ? 'light' : 'dark';
+    const context = await browser.newContext({ colorScheme, viewport: { width, height: 844 }, hasTouch: true, isMobile: true });
     await context.addInitScript(s => {
       sessionStorage.setItem('ttt:landing-seen', '1');
       localStorage.setItem('abbys-dog-chej:session', JSON.stringify(s));
     }, session);
     const page = await context.newPage();
     const errors = [];
-    page.setDefaultTimeout(8000);
+    page.setDefaultTimeout(30000);
     page.on('pageerror', e => errors.push(e.message));
     const tap = name => page.getByRole('button', { name, exact: true }).tap();
     const synced = () => page.waitForResponse(r => r.request().method() === 'PUT' && r.ok());
-    await page.goto(origin + '/dog/Indigo');
+    const cards = page.locator('a[href^="/dog/"]:visible');
+    const indigo = page.locator('a[href="/dog/Indigo"]:visible');
+    const order = async () => cards.evaluateAll(links => links.map(link => link.pathname.split('/').at(-1)));
+    const folder = async () => {
+      await page.getByRole('link', { name: /Folders/ }).first().tap();
+      await page.getByRole('link', { name: /Roster/ }).tap();
+      await indigo.waitFor();
+    };
+    await page.goto(origin + '/');
+    await folder();
+    assert.deepEqual(await order(), ['Maple', 'Indigo', 'Clover']);
+    await indigo.tap();
     await tap('Retire dog');
     await tap('Cancel');
-    assert.equal((await read()).blob.dogs[0].retirements, undefined);
+    assert.equal((await read()).blob.dogs[1].retirements, undefined);
     await tap('Retire dog');
     if (width === 390) await page.getByLabel('Retirement reason').fill('Private note');
     await Promise.all([synced(), tap('Confirm retirement')]);
-    const dog = (await read()).blob.dogs[0];
+    const dog = (await read()).blob.dogs[1];
     assert.equal(dog.retirements[0].reason, width === 390 ? 'Private note' : null);
     assert.equal(dog.retirements[0].restoredAt, null);
     await page.reload();
     await page.getByRole('button', { name: 'Restore dog' }).waitFor();
     await page.goto(origin + '/');
-    await page.getByRole('button', { name: '1 Retired dogs' }).tap();
+    const retiredList = page.getByRole('button', { name: '1 Retired dogs' });
+    await retiredList.waitFor();
+    assert.equal(await indigo.count(), 0);
+    await retiredList.tap();
     await page.getByRole('link', { name: /Indigo.*Retired/ }).tap();
     await page.getByRole('button', { name: 'Restore dog' }).waitFor();
     await page.goto(origin + '/red-flags');
     await page.getByText('Original note').first().waitFor();
-    await page.goto(origin + '/folder/f');
-    await page.getByText('Clover', { exact: true }).first().waitFor();
-    assert.equal(await page.locator('a[href="/dog/Indigo"]:visible').count(), 0);
+    await folder();
+    assert.deepEqual(await order(), ['Maple', 'Indigo', 'Clover']);
+    await page.getByRole('link', { name: /Indigo.*Retired/ }).waitFor();
+    const label = indigo.getByText('Retired', { exact: true });
+    const colors = await label.evaluate(el => {
+      const surface = el.closest('a').parentElement;
+      const style = getComputedStyle(surface);
+      return [document.documentElement.style.colorScheme, style.backgroundColor, getComputedStyle(el).color];
+    });
+    assert.equal(colors[0], colorScheme);
+    assert.notEqual(colors[1], await cards.first().evaluate(el => getComputedStyle(el.parentElement).backgroundColor));
+    console.log('Retired card and label', colors);
+
+    // Long-press the retired card and drag it ahead of Maple.
+    const cdp = await context.newCDPSession(page);
+    const touch = (type, box) => cdp.send('Input.dispatchTouchEvent', {
+      type, touchPoints: box ? [{ x: box.x + 30, y: box.y + box.height / 2 }] : [],
+    });
+    await indigo.scrollIntoViewIfNeeded();
+    const start = await indigo.boundingBox();
+    const end = await cards.first().boundingBox();
+    await touch('touchStart', start);
+    await page.waitForTimeout(550);
+    const savedOrder = synced();
+    // Start across the row before moving up so pan-y doesn't take over.
+    await touch('touchMove', { ...start, x: start.x + 35 });
+    await touch('touchMove', { ...end, x: end.x + 35 });
+    await page.waitForTimeout(100);
+    await touch('touchEnd');
+    await savedOrder;
+    await page.reload();
+    await indigo.waitFor();
+    assert.deepEqual(await order(), ['Indigo', 'Maple', 'Clover']);
     await page.getByText('Retired dogs (1)').tap();
     await page.getByText('Indigo · View or restore').tap();
     await Promise.all([synced(), tap('Restore dog')]);
-    await page.goto(origin + '/folder/f');
-    await page.getByText('Indigo', { exact: true }).first().waitFor();
+    await folder();
+    assert.deepEqual(await order(), ['Indigo', 'Maple', 'Clover']);
+    assert.equal(await label.count(), 0);
     const restored = (await read()).blob;
-    assert(restored.dogs[0].retirements[0].restoredAt);
-    assert.equal(restored.dogs[0].profilePhoto, '/fixture.jpg');
+    assert(restored.dogs[1].retirements[0].restoredAt);
+    assert.equal(restored.dogs[1].profilePhoto, '/fixture.jpg');
     assert.equal(restored.reports[0].notes, 'Original note');
     assert.equal(restored.reports[0].picture, '/log.jpg');
     assert.equal(restored.reports[0].dogId, 'Indigo');

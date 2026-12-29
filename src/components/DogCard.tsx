@@ -1,3 +1,4 @@
+import { isRetired } from '../lib/retirement';
 import { useState } from 'react';
 import { Link } from 'react-router-dom';
 import type { Dog } from '../types';
@@ -24,7 +25,12 @@ export function DogCard({
   const [renaming, setRenaming] = useState(false);
   const [name, setName] = useState(dog.name);
   const [moving, setMoving] = useState(false);
+  const retired = isRetired(dog);
   const sessionsToday = useDogSessionCountToday(dog.id);
+
+  const surface = retired
+    ? 'border-violet-400 bg-violet-50 dark:border-violet-500 dark:bg-violet-950'
+    : dailyWorkSurfaceClass(sessionsToday);
 
   function handleRenameSubmit(e: React.FormEvent) {
     e.preventDefault();
@@ -103,7 +109,7 @@ export function DogCard({
         }
       >
         <div
-          className={`flex items-center gap-1 rounded-lg border p-2 transition hover:border-sky-400 hover:shadow-sm ${dailyWorkSurfaceClass(sessionsToday)}`}
+          className={`flex items-center gap-1 rounded-lg border p-2 transition hover:border-sky-400 hover:shadow-sm ${surface}`}
         >
           <Link to={`/dog/${dog.id}`} className="flex flex-1 items-center gap-3 min-w-0 px-1 py-1">
             <div className="h-14 w-14 shrink-0 overflow-hidden rounded-full bg-gray-100 dark:bg-gray-800 flex items-center justify-center text-2xl">
@@ -124,6 +130,9 @@ export function DogCard({
                 </p>
                 <span className="text-xs text-gray-500 shrink-0">{dog.currentPhase}</span>
               </div>
+              {retired && (
+                <span className="text-xs font-semibold text-violet-900 dark:text-violet-100">Retired</span>
+              )}
               <div className="flex items-center gap-2">
                 <ProgressBar
                   progress={dog.graduationProgress}
