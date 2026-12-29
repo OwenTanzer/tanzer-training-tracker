@@ -91,7 +91,7 @@ export function TrainerHistory() {
   const toggleList = (list: keyof typeof stats.dogLists) => setDogList((current) => current === list ? null : list);
   const pinnedFolderId = usePinnedFolderId();
   const pinnedFolder = useFolder(pinnedFolderId);
-  const pinnedDogs = useDogsInFolder(pinnedFolderId ?? '');
+  const pinnedDogs = useDogsInFolder(pinnedFolderId ?? '').filter((dog) => !isRetired(dog));
 
   const dailySessionCounts = useDailySessionCounts();
   if (!session) return null;

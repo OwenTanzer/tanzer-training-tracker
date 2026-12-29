@@ -1,4 +1,4 @@
-import { useRef, useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import type { RowGesture } from './ReorderableList';
 
 const REVEAL_WIDTH = 128;
@@ -55,6 +55,19 @@ export function SwipeRow({
   const suppressClickRef = useRef(false);
   const activePointerId = useRef<number | null>(null);
 
+  const row = useRef<HTMLDivElement>(null);
+
+  // Native panning can cancel the pointer stream before the drop. Intercept
+  // touch movement only after the long press wins, leaving normal scroll free.
+  useEffect(() => {
+    const element = row.current!;
+    function preventDragScroll(event: TouchEvent) {
+      if (modeRef.current === 'reorder' && event.cancelable) event.preventDefault();
+    }
+    element.addEventListener('touchmove', preventDragScroll, { passive: false });
+    return () => element.removeEventListener('touchmove', preventDragScroll);
+  }, []);
+
   function clearLongPress() {
     if (longPressTimer.current !== null) {
       window.clearTimeout(longPressTimer.current);
@@ -70,10 +83,11 @@ export function SwipeRow({
     setDragX(shouldOpen ? -REVEAL_WIDTH : 0);
   }
 
-  function endGesture() {
+  function endGesture(cancelled: boolean) {
     clearLongPress();
     if (modeRef.current === 'reorder') {
-      gesture.endDrag();
+      if (cancelled) gesture.cancelDrag();
+      else gesture.endDrag();
     } else if (modeRef.current === 'swipe') {
       finishSwipe();
     }
@@ -120,7 +134,7 @@ export function SwipeRow({
 
   function onWindowPointerUp(e: PointerEvent) {
     if (e.pointerId !== activePointerId.current) return;
-    endGesture();
+    endGesture(e.type === 'pointercancel');
   }
 
   // Frozen once; always delegates to this render's onWindowPointerMove/Up so
@@ -133,6 +147,8 @@ export function SwipeRow({
 
   function handlePointerDown(e: React.PointerEvent) {
     if (e.pointerType === 'mouse' && e.button !== 0) return;
+    if (!e.isPrimary || activePointerId.current !== null) return;
+    suppressClickRef.current = false;
     startRef.current = { x: e.clientX, y: e.clientY };
     modeRef.current = 'pending';
     activePointerId.current = e.pointerId;
@@ -192,6 +208,7 @@ export function SwipeRow({
         {actions}
       </div>
       <div
+        ref={row}
         onPointerDown={handlePointerDown}
         onClickCapture={handleClickCapture}
         onContextMenu={(e) => e.preventDefault()}

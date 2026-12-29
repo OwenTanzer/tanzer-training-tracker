@@ -4,6 +4,7 @@ export interface RowGesture {
   startDrag: (clientX: number, clientY: number) => void;
   updateDrag: (clientX: number, clientY: number) => void;
   endDrag: () => void;
+  cancelDrag: () => void;
 }
 
 // Drives a long-press-and-drag reorder gesture for a list/grid of rows. Each
@@ -84,7 +85,6 @@ export function ReorderableList<T>({
     let closestId = id;
     let closestDist = Infinity;
     dragStartRects.current.forEach((rect, rowId) => {
-      if (rowId === id) return;
       const cx = rect.left + rect.width / 2;
       const cy = rect.top + rect.height / 2;
       const dist = (cx - currentCenter.x) ** 2 + (cy - currentCenter.y) ** 2;
@@ -106,6 +106,10 @@ export function ReorderableList<T>({
         onReorder(next);
       }
     }
+    clearDrag();
+  }
+
+  function clearDrag() {
     setDragId(null);
     setDragOffset({ x: 0, y: 0 });
     setHoverIndex(null);
@@ -141,6 +145,7 @@ export function ReorderableList<T>({
                 startDrag: (clientX, clientY) => startDrag(id, clientX, clientY),
                 updateDrag: (clientX, clientY) => updateDrag(id, clientX, clientY),
                 endDrag: () => endDrag(id),
+                cancelDrag: () => { if (id === dragId) clearDrag(); },
               },
               isDragging,
               isDragging ? dragOffset : { x: 0, y: 0 },

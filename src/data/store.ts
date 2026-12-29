@@ -1,4 +1,3 @@
-import { isRetired } from '../lib/retirement';
 import { SyncEngine, copy, equal, type Conflict, type DeferredPreview, type Document, type Envelope, type Status } from '../lib/sync';
 import { dogStatistics, milestoneStatistics, type MilestoneStats } from '../lib/milestoneAnalytics';
 import {
@@ -654,9 +653,9 @@ export function setPinnedFolder(folderId: string | null): boolean {
 
 // ---- Dogs ----
 
-export function useDogsInFolder(folderId: string, retired = false): Dog[] {
+export function useDogsInFolder(folderId: string): Dog[] {
   return useDatabase()
-    .dogs.filter((d) => d.folderId === folderId && isRetired(d) === retired)
+    .dogs.filter((d) => d.folderId === folderId)
     .sort((a, b) => a.sortOrder - b.sortOrder);
 }
 
@@ -738,15 +737,12 @@ export async function transferDogToInstructor(
 }
 
 export function reorderDogs(folderId: string, orderedIds: string[]): void {
-  // Reorder only visible slots so restored dogs keep their place.
-  const slots = db.dogs
-    .filter((dog) => dog.folderId === folderId && !isRetired(dog))
-    .map((dog) => dog.sortOrder)
-    .sort((a, b) => a - b);
-  if (slots.length !== orderedIds.length) return;
+  // Ignore a stale drag if the folder membership changed during the gesture.
+  const members = new Map(db.dogs.filter((dog) => dog.folderId === folderId).map((dog) => [dog.id, dog]));
+  if (orderedIds.length !== members.size || new Set(orderedIds).size !== members.size ||
+      orderedIds.some((id) => !members.has(id))) return;
   orderedIds.forEach((id, index) => {
-    const dog = db.dogs.find((d) => d.id === id && d.folderId === folderId && !isRetired(d));
-    if (dog) dog.sortOrder = slots[index];
+    members.get(id)!.sortOrder = index;
   });
   notify();
   logEvent('Dogs reordered', `folder ${folderId}`);
