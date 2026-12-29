@@ -1,7 +1,6 @@
 import { useEffect, useRef, useState } from 'react';
 import type { RowGesture } from './ReorderableList';
 
-const REVEAL_WIDTH = 128;
 const LONG_PRESS_MS = 450;
 const MOVE_CANCEL_THRESHOLD = 10;
 
@@ -33,12 +32,14 @@ type Mode = 'idle' | 'pending' | 'swipe' | 'reorder';
 export function SwipeRow({
   children,
   actions,
+  revealWidth = 128,
   gesture,
   isDragging,
   dragOffset,
 }: {
   children: React.ReactNode;
   actions: React.ReactNode;
+  revealWidth?: number;
   gesture: RowGesture;
   isDragging: boolean;
   dragOffset: { x: number; y: number };
@@ -75,12 +76,12 @@ export function SwipeRow({
     }
   }
 
-  function finishSwipe() {
+  function finishSwipe(cancelled: boolean) {
     setTransitioning(true);
-    const shouldOpen = dragXRef.current < -REVEAL_WIDTH / 2;
+    const shouldOpen = cancelled ? openRef.current : dragXRef.current < -revealWidth / 2;
     openRef.current = shouldOpen;
     setOpen(shouldOpen);
-    setDragX(shouldOpen ? -REVEAL_WIDTH : 0);
+    setDragX(shouldOpen ? -revealWidth : 0);
   }
 
   function endGesture(cancelled: boolean) {
@@ -89,7 +90,7 @@ export function SwipeRow({
       if (cancelled) gesture.cancelDrag();
       else gesture.endDrag();
     } else if (modeRef.current === 'swipe') {
-      finishSwipe();
+      finishSwipe(cancelled);
     }
     modeRef.current = 'idle';
     window.removeEventListener('pointermove', stableMove);
@@ -126,8 +127,8 @@ export function SwipeRow({
     }
 
     e.preventDefault();
-    const base = openRef.current ? -REVEAL_WIDTH : 0;
-    const next = Math.min(0, Math.max(-REVEAL_WIDTH, base + dx));
+    const base = openRef.current ? -revealWidth : 0;
+    const next = Math.min(0, Math.max(-revealWidth, base + dx));
     dragXRef.current = next;
     setDragX(next);
   }
@@ -190,7 +191,7 @@ export function SwipeRow({
     }
   }
 
-  const translateX = open ? -REVEAL_WIDTH : dragX;
+  const translateX = open ? -revealWidth : dragX;
 
   return (
     <div
@@ -203,7 +204,19 @@ export function SwipeRow({
     >
       <div
         className="absolute inset-y-0 right-0 flex items-stretch"
-        style={{ width: REVEAL_WIDTH }}
+        style={{ width: revealWidth }}
+        onFocus={event => {
+          if (event.target.matches(':focus-visible')) {
+            openRef.current = true;
+            setOpen(true);
+            setDragX(-revealWidth);
+          }
+        }}
+        onClick={() => {
+          openRef.current = false;
+          setOpen(false);
+          setDragX(0);
+        }}
       >
         {actions}
       </div>

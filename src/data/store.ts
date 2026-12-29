@@ -985,7 +985,7 @@ function msUntilNextLocalMidnight(): number {
 // indefinitely, so this schedules its own re-render for the next local
 // midnight (and the one after that, for as long as the component stays
 // mounted) purely to force that recomputation.
-function useCurrentLocalDate(): string {
+export function useCurrentLocalDate(): string {
   const [date, setDate] = useState(localSessionDate);
 
   useEffect(() => {
@@ -1780,7 +1780,7 @@ export function useTrainerHistoryStats(): TrainerHistoryStats {
 
     const yesterdaySessionCounts = sessionCountsByDogOnDate(reports, previousLocalDate(today));
     const dogsNeedingAttention: DogActivitySummary[] = dogs
-      .filter((dog) => isDogNeedingAttention(dog, state.pinnedFolderId, yesterdaySessionCounts))
+      .filter((dog) => isDogNeedingAttention(dog, state.pinnedFolderId, yesterdaySessionCounts, today))
       .map((d) => ({ dog: d, lastWorkedDate: lastWorkedByDog.get(d.id) ?? null }))
       .sort((a, b) => (a.lastWorkedDate ?? '').localeCompare(b.lastWorkedDate ?? ''));
 

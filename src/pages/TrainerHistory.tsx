@@ -17,6 +17,7 @@ import {
   User,
 } from 'lucide-react';
 import {
+  useCurrentLocalDate,
   useDogsInFolder,
   useFolder,
   usePinnedFolderId,
@@ -91,6 +92,7 @@ export function TrainerHistory() {
   const toggleList = (list: keyof typeof stats.dogLists) => setDogList((current) => current === list ? null : list);
   const pinnedFolderId = usePinnedFolderId();
   const pinnedFolder = useFolder(pinnedFolderId);
+  const today = useCurrentLocalDate();
   const pinnedDogs = useDogsInFolder(pinnedFolderId ?? '').filter((dog) => !isRetired(dog));
 
   const dailySessionCounts = useDailySessionCounts();
@@ -148,7 +150,7 @@ export function TrainerHistory() {
         </h2>
         {stats.dogsNeedingAttention.length === 0 && (
           <p className="text-sm text-gray-400">
-            {pinnedFolderId ? 'Every currently assigned pinned dog was worked yesterday.' : 'Pin a folder to track which assigned dogs were not worked yesterday.'}
+            {pinnedFolderId ? 'No pinned dogs need attention today.' : 'Pin a folder to track which assigned dogs were not worked yesterday.'}
           </p>
         )}
         <ul className="space-y-1">
@@ -234,6 +236,7 @@ export function TrainerHistory() {
                     <span className="block truncate text-sm font-medium text-gray-900 dark:text-gray-100">
                       {dog.name}
                     </span>
+                    {dog.skippedDate === today && <span className="block text-xs font-semibold">Skipped today</span>}
                     <DailyWorkBadge count={dailySessionCounts[dog.id] ?? 0} />
                   </div>
                 </Link>
