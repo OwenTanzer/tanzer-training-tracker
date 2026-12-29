@@ -1,0 +1,20 @@
+{
+  "stage": "fictional-only",
+  "enabled": false,
+  "entry": "../http-pilot/worker.mjs",
+  "compatibility_date": "2026-07-01",
+  "compatibility_flags": ["nodejs_compat", "global_fetch_strictly_public"],
+  "workers_dev": false,
+  "preview_urls": false,
+  "observability": { "enabled": false },
+  "issuer": null,
+  "resource": null,
+  "redirect_uri": null,
+  "client_id": null,
+  "routes": [],
+  "private_operator_binding": null,
+  "required_isolated_bindings": {
+    "OAUTH_KV": { "namespace_id": null },
+    "PILOT_GRANTS": { "database_id": null, "schema": "../http-pilot/schema.sql" }
+  }
+}
