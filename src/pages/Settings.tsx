@@ -51,6 +51,7 @@ export function Settings() {
           title="Training Options"
           description="Manage skills, milestones, and distractions"
         />
+        <SettingsLink to="/settings/export" icon="📥" title="Export training logs" description="Choose dogs and dates for a private JSON download" />
       </section>
 
       <section className="space-y-2">

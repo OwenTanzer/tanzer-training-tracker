@@ -21,6 +21,7 @@ import { AccountSettings } from './pages/AccountSettings';
 import { Diagnostics } from './pages/Diagnostics';
 import { DogProfile } from './pages/DogProfile';
 import { FolderView } from './pages/FolderView';
+import { LogExport } from './pages/LogExport';
 import { Login } from './pages/Login';
 import { ManageTemplates } from './pages/ManageTemplates';
 import { NewReport } from './pages/NewReport';
@@ -250,6 +251,7 @@ function App() {
         <Route path="/dog/:dogId/report/new" element={<NewReport />} />
         <Route path="/red-flags" element={<RedFlags />} />
         <Route path="/settings" element={<Settings />} />
+        <Route path="/settings/export" element={<LogExport />} />
         <Route path="/diagnostics" element={<Diagnostics />} />
         <Route path="/templates" element={<ManageTemplates />} />
         <Route path="/account" element={<AccountSettings />} />
