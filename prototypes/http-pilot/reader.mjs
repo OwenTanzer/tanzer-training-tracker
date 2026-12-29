@@ -8,7 +8,7 @@ const rows = {
   A: [['03', 2], ['17', 4], ['28', 3]],
   B: [['17', 9]],
 }
-function result(data) {
+export function result(data) {
   return { content: [{ type: 'text', text: JSON.stringify(data) }], structuredContent: data }
 }
 
@@ -32,6 +32,10 @@ export async function serve(request, tenant) {
     return result({ asOf: '2026-12-31T23:59:59Z', sessions: sessions.slice(0, limit),
       truncated: sessions.length > limit })
   })
+  return respond(request, server)
+}
+
+export async function respond(request, server) {
   const transport = new WebStandardStreamableHTTPServerTransport({
     sessionIdGenerator: undefined, enableJsonResponse: true,
   })
