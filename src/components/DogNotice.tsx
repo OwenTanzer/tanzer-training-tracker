@@ -1,6 +1,6 @@
 import { useState } from 'react';
 import { localSessionDate } from '../../shared/sessionDate';
-import { updateDog, useCurrentLocalDate, useUnstoredDogFields } from '../data/store';
+import { updateDog, useCurrentLocalDate, useSyncStatus, useUnstoredDogFields } from '../data/store';
 import { isCurrentlyAssigned } from '../lib/dailyWork';
 import type { Dog } from '../types';
 
@@ -26,6 +26,7 @@ export function SkipToday({ dog, skipped, compact = false }: { dog: Dog; skipped
 
 export function DogNotice({ dog }: { dog: Dog }) {
   const [draft, setDraft] = useState<string | null>(null);
+  const status = useSyncStatus();
   const unstored = useUnstoredDogFields(dog.id, { warning: dog.warning, skippedDate: dog.skippedDate });
   const today = useCurrentLocalDate();
   const skipped = dog.skippedDate === today;
@@ -74,9 +75,11 @@ export function DogNotice({ dog }: { dog: Dog }) {
           </div>
         </form>
       )}
-      {unstored && (
+      {unstored && (status === 'syncing' ? (
+        <p role="status">Saving profile to server. No device copy yet. Keep this page open.</p>
+      ) : (
         <p role="alert">Profile save unconfirmed. Keep this page open and check sync.</p>
-      )}
+      ))}
       <p role="status">{skipped && 'Skipped today. Needs Attention resumes at local midnight.'}</p>
     </section>
   );

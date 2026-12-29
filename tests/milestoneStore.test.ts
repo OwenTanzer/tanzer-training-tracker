@@ -59,7 +59,7 @@ test('actual single and repeatable recording never releases, graduates, or react
   const { dog, milestone } = await setup();
   milestone.isTerminalOutcomeMilestone = true; // Legacy configuration is not a release instruction.
   for (const outcome of ['declined', 'Fail', 'accepted', null]) {
-    assert.equal(store.setMilestoneOutcome(dog.id, milestone.id, outcome), true);
+    assert.equal(store.setMilestoneOutcome(dog.id, milestone.id, outcome).applied, true);
     assert.equal(dog.released, false);
     assert.equal(dog.releasedDate, null);
     assert.equal(dog.graduated, false);
@@ -123,8 +123,8 @@ test('legacy normalization never infers release provenance or a missing decision
 
 test('invalid selections and duplicate option names do not write decisions', async () => {
   const { dog, milestone } = await setup();
-  assert.equal(store.setMilestoneOutcome(dog.id, milestone.id, 'invented'), false);
-  assert.equal(store.setMilestoneOutcome('missing', milestone.id, 'accepted'), false);
+  assert.equal(store.setMilestoneOutcome(dog.id, milestone.id, 'invented').applied, false);
+  assert.equal(store.setMilestoneOutcome('missing', milestone.id, 'accepted').applied, false);
   assert.equal(store.saveMilestoneOutcomeOptions(milestone.id, [
     { id: 'a', label: 'Accepted', completesMilestone: true },
     { id: 'b', label: ' accepted ', completesMilestone: false },
