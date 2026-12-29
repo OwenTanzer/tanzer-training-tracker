@@ -63,7 +63,7 @@ export function DogNotice({ dog }: { dog: Dog }) {
             <textarea autoFocus rows={2} value={draft} onChange={e => setDraft(e.target.value)}
               className="block w-full rounded border bg-transparent p-2 text-base" />
           </label>
-          <p>Shown on this profile only. Report red flags stay separate.</p>
+          <p>Shown on this profile only. This does not add a log to Flagged Logs.</p>
           <div className="flex flex-wrap gap-2">
             <button className="min-h-11 rounded bg-red-700 px-3 text-white disabled:opacity-50" disabled={!draft.trim()}>Save warning</button>
             <button className="min-h-11 px-2" type="button" onClick={() => setDraft(null)}>Cancel</button>
