@@ -16,9 +16,15 @@ export async function checkDogNotice({ page, context, indigo, tap, synced, read,
       }],
     });
     await send('touchStart', 0);
-    for (const offset of [25, 75, 125, 165]) await send('touchMove', offset);
+    for (const offset of [25, 75, 125, 165]) {
+      await send('touchMove', offset);
+      await page.waitForTimeout(35);
+    }
     await send(cancel ? 'touchCancel' : 'touchEnd');
     await page.waitForTimeout(300);
+    const moved = box.x - (await indigo.boundingBox()).x;
+    console.log('Swipe displacement', cancel, moved);
+    assert(cancel ? Math.abs(moved) < 1 : moved > 150);
   }
 
   await swipe(true);

@@ -37,7 +37,7 @@ try {
   const origin = 'http://127.0.0.1:' + vite.httpServer.address().port;
   const { emptyDatabase } = await vite.ssrLoadModule('/src/data/db.ts');
   browser = await chromium.launch({ executablePath: process.env.CHROMIUM_EXECUTABLE });
-  for (const width of [320, 390]) {
+  for (const width of [390, 320]) {
     const session = await request('instructors', '', { name: 'Trainer' + width, passcode: 'fixture' });
     const other = await request('instructors', '', { name: 'Other' + width, passcode: 'fixture' });
     const read = () => request('data', session.token);
