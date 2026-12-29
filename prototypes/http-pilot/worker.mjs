@@ -1,17 +1,12 @@
 import { WorkerEntrypoint } from 'cloudflare:workers'
-import { OAuthAuthorizationServer, OAuthResourceServer } from '@cloudflare/workers-oauth-provider'
+import { authorizationServer, scope } from './oauth.mjs'
+import { OAuthResourceServer } from '@cloudflare/workers-oauth-provider'
 import { serve } from './reader.mjs'
 
 const issuer = 'https://pilot.invalid'
 const resource = issuer + '/mcp'
 const callback = 'https://client.invalid/callback'
-const scope = 'training.logs:read'
-const auth = new OAuthAuthorizationServer({
-  issuer, resources: [resource], scopesSupported: [scope],
-  onError: () => {}, // Never log caller-controlled OAuth error descriptions.
-  accessTokenTTL: 300, refreshTokenTTL: 900,
-  clientIdMetadataDocumentEnabled: false, allowTokenExchangeGrant: false,
-})
+const auth = authorizationServer(issuer, resource)
 const deny = (status = 403) => new Response(null, { status })
 const now = () => Math.floor(Date.now() / 1000)
 
