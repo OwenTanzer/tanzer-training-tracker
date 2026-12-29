@@ -1,7 +1,6 @@
 import { useEffect, useRef, useState } from 'react';
 import type { RowGesture } from './ReorderableList';
 
-const REVEAL_WIDTH = 128;
 const LONG_PRESS_MS = 450;
 const MOVE_CANCEL_THRESHOLD = 10;
 
@@ -33,12 +32,14 @@ type Mode = 'idle' | 'pending' | 'swipe' | 'reorder';
 export function SwipeRow({
   children,
   actions,
+  revealWidth = 128,
   gesture,
   isDragging,
   dragOffset,
 }: {
   children: React.ReactNode;
   actions: React.ReactNode;
+  revealWidth?: number;
   gesture: RowGesture;
   isDragging: boolean;
   dragOffset: { x: number; y: number };
@@ -75,12 +76,12 @@ export function SwipeRow({
     }
   }
 
-  function finishSwipe() {
+  function finishSwipe(cancelled: boolean) {
     setTransitioning(true);
-    const shouldOpen = dragXRef.current < -REVEAL_WIDTH / 2;
+    const shouldOpen = cancelled ? openRef.current : dragXRef.current < -revealWidth / 2;
     openRef.current = shouldOpen;
     setOpen(shouldOpen);
-    setDragX(shouldOpen ? -REVEAL_WIDTH : 0);
+    setDragX(shouldOpen ? -revealWidth : 0);
   }
 
   function endGesture(cancelled: boolean) {
@@ -89,7 +90,7 @@ export function SwipeRow({
       if (cancelled) gesture.cancelDrag();
       else gesture.endDrag();
     } else if (modeRef.current === 'swipe') {
-      finishSwipe();
+      finishSwipe(cancelled);
     }
     modeRef.current = 'idle';
     window.removeEventListener('pointermove', stableMove);
@@ -126,8 +127,8 @@ export function SwipeRow({
     }
 
     e.preventDefault();
-    const base = openRef.current ? -REVEAL_WIDTH : 0;
-    const next = Math.min(0, Math.max(-REVEAL_WIDTH, base + dx));
+    const base = openRef.current ? -revealWidth : 0;
+    const next = Math.min(0, Math.max(-revealWidth, base + dx));
     dragXRef.current = next;
     setDragX(next);
   }
@@ -167,7 +168,17 @@ export function SwipeRow({
     }, LONG_PRESS_MS);
   }
 
+  function closeActions() {
+    openRef.current = false;
+    setOpen(false);
+    dragXRef.current = 0;
+    setDragX(0);
+  }
+
   function handleClickCapture(e: React.MouseEvent) {
+    // Keyboard and assistive activation must reach the focused link even
+    // if a previous touch left the swipe panel open or suppressed a click.
+    if (e.detail === 0) return;
     // Any gesture that actually engaged (swipe or reorder) must swallow the
     // click that follows pointerup, or the Link underneath would navigate
     // right after a drag.
@@ -183,27 +194,33 @@ export function SwipeRow({
       e.preventDefault();
       e.stopPropagation();
       setTransitioning(true);
-      openRef.current = false;
-      setOpen(false);
-      dragXRef.current = 0;
-      setDragX(0);
+      closeActions();
     }
   }
 
-  const translateX = open ? -REVEAL_WIDTH : dragX;
+  const translateX = open ? -revealWidth : dragX;
 
   return (
     <div
       className="relative overflow-hidden rounded-lg"
+      onFocusCapture={event => {
+        if (event.target.matches(':focus-visible')) {
+          setTransitioning(false);
+          closeActions();
+        }
+      }}
       style={
         isDragging
           ? { transform: `translate(${dragOffset.x}px, ${dragOffset.y}px)` }
           : undefined
       }
     >
+      {/* Keep the dog visible under keyboard actions. Leaving the action
+          group automatically returns it behind the unshifted card. */}
       <div
-        className="absolute inset-y-0 right-0 flex items-stretch"
-        style={{ width: REVEAL_WIDTH }}
+        className="absolute inset-y-0 right-0 flex items-stretch has-[:focus-visible]:static has-[:focus-visible]:min-h-11 has-[:focus-visible]:mx-auto [&_button:focus-visible]:outline-2 [&_button:focus-visible]:-outline-offset-4"
+        style={{ width: revealWidth }}
+        onClick={closeActions}
       >
         {actions}
       </div>

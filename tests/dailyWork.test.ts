@@ -66,9 +66,13 @@ test('needs attention is limited to assigned pinned dogs not worked yesterday', 
     passBackCopies: [],
   };
 
-  assert.equal(isDogNeedingAttention(dog, 'pinned', {}), true);
-  assert.equal(isDogNeedingAttention(dog, 'pinned', { 'dog-1': 1 }), false);
-  assert.equal(isDogNeedingAttention(dog, 'other', {}), false);
-  assert.equal(isDogNeedingAttention({ ...dog, released: true }, 'pinned', {}), false);
-  assert.equal(isDogNeedingAttention({ ...dog, passBackCopies: [{}] }, 'pinned', {}), false);
+  assert.equal(isDogNeedingAttention(dog, 'pinned', {}, '2026-07-22'), true);
+  const skipped = { ...dog, skippedDate: '2026-07-22' };
+  assert.equal(isDogNeedingAttention(skipped, 'pinned', {}, '2026-07-22'), false);
+  assert.equal(isDogNeedingAttention(skipped, 'pinned', {}, '2026-07-23'), true);
+  assert(isCurrentlyAssigned(skipped));
+  assert.equal(isDogNeedingAttention(dog, 'pinned', { 'dog-1': 1 }, '2026-07-22'), false);
+  assert.equal(isDogNeedingAttention(dog, 'other', {}, '2026-07-22'), false);
+  assert.equal(isDogNeedingAttention({ ...dog, released: true }, 'pinned', {}, '2026-07-22'), false);
+  assert.equal(isDogNeedingAttention({ ...dog, passBackCopies: [{}] }, 'pinned', {}, '2026-07-22'), false);
 });

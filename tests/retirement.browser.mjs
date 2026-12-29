@@ -1,3 +1,5 @@
+import { checkSwipeKeyboard } from './swipeKeyboard.mjs';
+import { checkDogNotice } from './dogNotice.mjs';
 import assert from 'node:assert/strict';
 import { createRequire } from 'node:module';
 import { readFileSync } from 'node:fs';
@@ -36,7 +38,7 @@ try {
   const origin = 'http://127.0.0.1:' + vite.httpServer.address().port;
   const { emptyDatabase } = await vite.ssrLoadModule('/src/data/db.ts');
   browser = await chromium.launch({ executablePath: process.env.CHROMIUM_EXECUTABLE });
-  for (const width of [320, 390]) {
+  for (const width of [390, 320]) {
     const session = await request('instructors', '', { name: 'Trainer' + width, passcode: 'fixture' });
     const other = await request('instructors', '', { name: 'Other' + width, passcode: 'fixture' });
     const read = () => request('data', session.token);
@@ -49,17 +51,18 @@ try {
       id: name, name, sortOrder, folderId: 'f', currentPhase: 'Phase 1', graduationProgress: 0,
       profilePhoto: '/fixture.jpg', graduated: false, released: false, ...dates,
     }));
-    blob.reports = [{ id: 'log', dogId: 'Indigo', phase: 'Phase 1', notes: 'Original note',
+    blob.reports = [{ id: 'log', dogId: 'Indigo', authorInstructorId: session.instructorId, visibility: 'private', phase: 'Phase 1', notes: 'Original note',
       sessionDate: '2026-07-01', picture: '/log.jpg', redFlag: true, locationId: null,
       skillIds: [], milestoneIds: [], distractions: [], ...dates }];
     await request('data', session.token, { blob, expectedUpdatedAt: (await read()).updatedAt }, 'PUT');
     const colorScheme = width === 320 ? 'light' : 'dark';
-    const context = await browser.newContext({ colorScheme, viewport: { width, height: 844 }, hasTouch: true, isMobile: true });
+    const context = await browser.newContext({ colorScheme, timezoneId: 'America/Los_Angeles', viewport: { width, height: 844 }, hasTouch: true, isMobile: true });
     await context.addInitScript(s => {
       sessionStorage.setItem('ttt:landing-seen', '1');
       localStorage.setItem('abbys-dog-chej:session', JSON.stringify(s));
     }, session);
     const page = await context.newPage();
+    await page.clock.install({ time: new Date('2026-12-29T07:30:00Z') });
     const errors = [];
     page.setDefaultTimeout(30000);
     page.on('pageerror', e => errors.push(e.message));
@@ -73,10 +76,11 @@ try {
       await page.getByRole('link', { name: /Roster/ }).tap();
       await indigo.waitFor();
     };
+    await checkSwipeKeyboard({ page, origin, synced });
     await page.goto(origin + '/');
     await folder();
     assert.deepEqual(await order(), ['Maple', 'Indigo', 'Clover', 'Birch']);
-    await indigo.tap();
+    await checkDogNotice({ page, context, indigo, tap, synced, read, origin, folder });
     await tap('Retire dog');
     await tap('Cancel');
     assert.equal((await read()).blob.dogs[1].retirements, undefined);
@@ -186,6 +190,8 @@ try {
     await request('dogs/transfer', session.token, { dogId: 'Indigo', targetInstructorName: other.name });
     const received = await request('data', other.token);
     assert.equal(received.blob.dogs[0].retirements, undefined);
+    assert.equal(received.blob.dogs[0].warning, undefined);
+    assert.equal(received.blob.dogs[0].skippedDate, undefined);
     assert(!JSON.stringify(received).includes('Private note'));
     assert.deepEqual(errors, []);
     await context.close();

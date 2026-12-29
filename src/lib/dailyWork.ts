@@ -6,7 +6,7 @@ export interface DatedDogSession {
   sessionDate: string;
 }
 
-export interface AssignableDog extends Pick<Dog, 'retirements'> {
+export interface AssignableDog extends Pick<Dog, 'retirements' | 'skippedDate'> {
   released: boolean;
   graduated: boolean;
   passBackCopies: readonly unknown[];
@@ -40,8 +40,10 @@ export function isDogNeedingAttention(
   dog: AssignableDog & { id: string; folderId: string },
   pinnedFolderId: string | null,
   yesterdaySessionCounts: Readonly<Record<string, number>>,
+  today: string,
 ): boolean {
   return (
+    dog.skippedDate !== today &&
     pinnedFolderId !== null &&
     dog.folderId === pinnedFolderId &&
     isCurrentlyAssigned(dog) &&

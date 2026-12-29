@@ -1,11 +1,12 @@
+import { SkipToday } from './DogNotice';
 import { isRetired } from '../lib/retirement';
 import { useState } from 'react';
 import { Link } from 'react-router-dom';
 import type { Dog } from '../types';
 import { ProgressBar } from './ProgressBar';
-import { deleteDog, moveDog, updateDog, useDogSessionCountToday } from '../data/store';
+import { useCurrentLocalDate, deleteDog, moveDog, updateDog, useDogSessionCountToday } from '../data/store';
 import { DailyWorkBadge } from './DailyWorkStatus';
-import { dailyWorkSurfaceClass } from '../lib/dailyWork';
+import { dailyWorkSurfaceClass, isCurrentlyAssigned } from '../lib/dailyWork';
 import { MoveDialog } from './MoveDialog';
 import { MoveIcon, PencilIcon, TrashIcon } from './icons';
 import { SwipeRow } from './SwipeRow';
@@ -25,6 +26,8 @@ export function DogCard({
   const [renaming, setRenaming] = useState(false);
   const [name, setName] = useState(dog.name);
   const [moving, setMoving] = useState(false);
+  const skipped = dog.skippedDate === useCurrentLocalDate();
+  const canSkip = skipped || isCurrentlyAssigned(dog);
   const retired = isRetired(dog);
   const sessionsToday = useDogSessionCountToday(dog.id);
 
@@ -76,11 +79,13 @@ export function DogCard({
   return (
     <>
       <SwipeRow
+        revealWidth={canSkip ? 212 : 132}
         gesture={gesture}
         isDragging={isDragging}
         dragOffset={dragOffset}
         actions={
           <>
+            <SkipToday dog={dog} skipped={skipped} compact />
             <button
               title="Rename"
               onClick={() => {
@@ -130,6 +135,7 @@ export function DogCard({
                 </p>
                 <span className="text-xs text-gray-500 shrink-0">{dog.currentPhase}</span>
               </div>
+              {skipped && <span className="block text-xs font-semibold">Skipped today</span>}
               {retired && (
                 <span className="text-xs font-semibold text-violet-900 dark:text-violet-100">Retired</span>
               )}

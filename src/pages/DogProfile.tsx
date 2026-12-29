@@ -1,3 +1,4 @@
+import { DogNotice } from '../components/DogNotice';
 import { DogRetirement } from '../components/DogRetirement';
 import { MilestoneOutcomeSelect } from '../components/MilestoneOutcomeSelect';
 import { outcomeLabel } from '../lib/outcomeConfig';
@@ -832,6 +833,7 @@ export function DogProfile() {
       >
         ← Back to {folder ? folder.name : 'My Folders'}
       </Link>
+      <DogNotice key={`notice-${draftOwnerId}-${dog.id}`} dog={dog} />
 
       <div className="flex items-start gap-4">
         <label className="h-24 w-24 shrink-0 cursor-pointer overflow-hidden rounded-full bg-gray-100 dark:bg-gray-800 flex items-center justify-center text-4xl">
