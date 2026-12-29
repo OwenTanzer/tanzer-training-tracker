@@ -168,7 +168,17 @@ export function SwipeRow({
     }, LONG_PRESS_MS);
   }
 
+  function closeActions() {
+    openRef.current = false;
+    setOpen(false);
+    dragXRef.current = 0;
+    setDragX(0);
+  }
+
   function handleClickCapture(e: React.MouseEvent) {
+    // Keyboard and assistive activation must reach the focused link even
+    // if a previous touch left the swipe panel open or suppressed a click.
+    if (e.detail === 0) return;
     // Any gesture that actually engaged (swipe or reorder) must swallow the
     // click that follows pointerup, or the Link underneath would navigate
     // right after a drag.
@@ -184,10 +194,7 @@ export function SwipeRow({
       e.preventDefault();
       e.stopPropagation();
       setTransitioning(true);
-      openRef.current = false;
-      setOpen(false);
-      dragXRef.current = 0;
-      setDragX(0);
+      closeActions();
     }
   }
 
@@ -196,27 +203,24 @@ export function SwipeRow({
   return (
     <div
       className="relative overflow-hidden rounded-lg"
+      onFocusCapture={event => {
+        if (event.target.matches(':focus-visible')) {
+          setTransitioning(false);
+          closeActions();
+        }
+      }}
       style={
         isDragging
           ? { transform: `translate(${dragOffset.x}px, ${dragOffset.y}px)` }
           : undefined
       }
     >
+      {/* Keep the dog visible under keyboard actions. Leaving the action
+          group automatically returns it behind the unshifted card. */}
       <div
-        className="absolute inset-y-0 right-0 flex items-stretch"
+        className="absolute inset-y-0 right-0 flex items-stretch has-[:focus-visible]:static has-[:focus-visible]:min-h-11 has-[:focus-visible]:mx-auto [&_button:focus-visible]:outline-2 [&_button:focus-visible]:-outline-offset-4"
         style={{ width: revealWidth }}
-        onFocus={event => {
-          if (event.target.matches(':focus-visible')) {
-            openRef.current = true;
-            setOpen(true);
-            setDragX(-revealWidth);
-          }
-        }}
-        onClick={() => {
-          openRef.current = false;
-          setOpen(false);
-          setDragX(0);
-        }}
+        onClick={closeActions}
       >
         {actions}
       </div>

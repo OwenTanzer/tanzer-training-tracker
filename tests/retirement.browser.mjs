@@ -1,3 +1,4 @@
+import { checkSwipeKeyboard } from './swipeKeyboard.mjs';
 import { checkDogNotice } from './dogNotice.mjs';
 import assert from 'node:assert/strict';
 import { createRequire } from 'node:module';
@@ -75,6 +76,7 @@ try {
       await page.getByRole('link', { name: /Roster/ }).tap();
       await indigo.waitFor();
     };
+    await checkSwipeKeyboard({ page, origin, synced });
     await page.goto(origin + '/');
     await folder();
     assert.deepEqual(await order(), ['Maple', 'Indigo', 'Clover', 'Birch']);
