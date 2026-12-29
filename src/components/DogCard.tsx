@@ -33,7 +33,7 @@ export function DogCard({
 
   const surface = retired
     ? 'border-violet-400 bg-violet-50 dark:border-violet-500 dark:bg-violet-950'
-    : dailyWorkSurfaceClass(sessionsToday);
+    : dailyWorkSurfaceClass(sessionsToday, skipped && isCurrentlyAssigned(dog));
 
   function handleRenameSubmit(e: React.FormEvent) {
     e.preventDefault();
@@ -133,7 +133,7 @@ export function DogCard({
                 <p className="font-medium truncate text-gray-900 dark:text-gray-100">
                   {dog.name}
                 </p>
-                <span className="text-xs text-gray-500 shrink-0">{dog.currentPhase}</span>
+                <span className="text-xs text-gray-700 dark:text-gray-200 shrink-0">{dog.currentPhase}</span>
               </div>
               {skipped && <span className="block text-xs font-semibold">Skipped today</span>}
               {retired && (

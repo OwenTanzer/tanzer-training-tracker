@@ -43,10 +43,10 @@ export function RedFlags() {
         ← Back to Home
       </Link>
       <h1 className="text-2xl font-semibold text-gray-900 dark:text-gray-100">
-        🚩 Red-Flagged Logs
+        🚩 Flagged Logs
       </h1>
       {reports.length === 0 && (
-        <p className="text-sm text-gray-400">No red-flagged logs yet.</p>
+        <p className="text-sm text-gray-400">No flagged logs yet.</p>
       )}
       <ul className="space-y-2">
         {reports.map((r) => (

@@ -231,7 +231,7 @@ function EditReportForm({
       </div>
       <label className="flex items-center gap-2">
         <input type="checkbox" checked={redFlag} onChange={(e) => changeDraft({ redFlag: e.target.checked })} />
-        🚩 Red flag this log
+        🚩 Flag this log
       </label>
       <select
         value={locationId}
@@ -607,7 +607,7 @@ export function DogProfile() {
             <button
               onClick={() => toggleReportRedFlag(r.id)}
               aria-pressed={r.redFlag}
-              title="Toggle red flag"
+              title="Toggle log flag"
               className={`flex h-7 w-7 items-center justify-center rounded-full text-sm transition-all duration-150 active:scale-90 ${
                 r.redFlag
                   ? 'bg-red-100 ring-1 ring-red-400 dark:bg-red-950'
@@ -1082,7 +1082,7 @@ export function DogProfile() {
           </p>
           <p className="text-xs text-gray-500 dark:text-gray-400">
             Shared training history will appear for the receiving instructor; private
-            red-flagged logs will not.
+            flagged logs will not.
           </p>
           <input
             autoFocus
@@ -1344,7 +1344,7 @@ export function DogProfile() {
               checked={redFlagOnly}
               onChange={(e) => setRedFlagOnly(e.target.checked)}
             />
-            Red flags only
+            Flagged Logs
           </label>
           <input
             value={search}
