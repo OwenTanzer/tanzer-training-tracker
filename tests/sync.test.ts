@@ -389,3 +389,42 @@ test('an older profile review keeps newer retirement metadata and separate earne
     assert.equal(h.writes(), 1);
   } finally { h.stop(); }
 });
+
+test('storage failure distinguishes cached data, live confirmation and a newer offline profile', async () => {
+  const h = harness({ dogs: [{ id: 'fixture', warning: 'old' }] });
+  const engine = h.create();
+  try {
+    h.setQuota(true);
+    h.setMode('offline');
+    await engine.flush();
+    assert.equal(engine.deviceWriteFailed, true);
+    assert.equal(engine.liveDocumentConfirmed(), false);
+    h.setMode('online');
+    await engine.flush();
+    assert.equal(engine.liveDocumentConfirmed(), true);
+    h.setMode('offline');
+    assert.equal(engine.stage({ dogs: [{ id: 'fixture', warning: 'new' }] }), false);
+    await engine.flush();
+    assert.equal(engine.liveDocumentConfirmed(), false);
+    h.setMode('online');
+    await engine.flush();
+    assert.equal(engine.liveDocumentConfirmed(), true);
+    assert.equal(engine.deviceWriteFailed, true);
+    assert.deepEqual(h.remote().dogs, [{ id: 'fixture', warning: 'new' }]);
+    h.setQuota(false);
+    await engine.flush();
+    assert.equal(engine.deviceWriteFailed, false);
+    assert.equal(h.writes(), 1);
+  } finally { h.stop(); }
+});
+
+test('profile warnings compare only their own fields while checklist progress changes', () => {
+  const h = harness({ dogs: [{ id: 'fixture', graduationProgress: 0, warning: 'Keep' }] });
+  const e = h.create();
+  try {
+    assert.equal(e.confirmedFields('dogs', 'fixture', { warning: 'Keep', skippedDate: undefined }), true);
+    assert.equal(e.confirmedFields('dogs', 'fixture', { graduationProgress: 3 }), false);
+    assert.equal(e.confirmedFields('dogs', 'fixture', { warning: null }), false);
+    assert.equal(e.confirmedFields('dogs', 'fixture', { retirements: [{ retiredAt: 'today' }] }), false);
+  } finally { h.stop(); }
+});

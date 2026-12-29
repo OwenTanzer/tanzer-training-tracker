@@ -1,6 +1,6 @@
 import { Feedback } from './Feedback';
 import { useState } from 'react';
-import { deferSyncRecovery, resumeSyncRecovery, useDeferredPreview, useActiveDocumentServerConfirmed, resolveSyncConflict, retrySync, useSyncConflicts, useSyncStatus } from '../data/store';
+import { deferSyncRecovery, resumeSyncRecovery, useDeferredPreview, useDeviceWriteFailed, useStorageErrorServerMatch, useActiveDocumentServerConfirmed, resolveSyncConflict, retrySync, useSyncConflicts, useSyncStatus } from '../data/store';
 import type { Conflict } from '../lib/sync';
 
 function versionLabel(value: unknown): string {
@@ -71,14 +71,23 @@ export function SyncIndicator() {
     rejected: 'Server declined this save. Check your edits.',
     conflict: 'Changes need attention', 'storage-error': 'Not saved on this device · keep this page open', auth: 'Sign in to sync saved changes',
   };
+  const deviceFailed = useDeviceWriteFailed();
+  const liveMatch = useStorageErrorServerMatch();
   const storageOnly = status === 'storage-error' && serverConfirmed;
   const refreshOnly = status === 'pending' && serverConfirmed;
-  const label = storageOnly ? 'Device copy unavailable · keep this page open'
-    : refreshOnly ? 'Couldn’t refresh · no current edits waiting' : labels[status];
+  const deviceLabels = {
+    confirmed: 'Current changes saved to server · device copy unavailable',
+    cached: 'Device copy unavailable · keep this page open and reconnect',
+    uploading: 'Syncing… No device copy · keep this page open',
+    refresh: 'Couldn’t refresh · no current edits waiting',
+  };
+  const label = storageOnly ? (liveMatch ? deviceLabels.confirmed : deviceLabels.cached)
+    : status === 'syncing' && deviceFailed ? deviceLabels.uploading
+    : refreshOnly ? deviceLabels.refresh : labels[status];
   const retryable = ['pending', 'storage-error'].includes(status);
   // Reserve the longest status at the actual font size and viewport width.
   // Changing a sync label or showing Retry must never move the training list.
-  const possibleLabels = [...Object.values(labels), 'Device copy unavailable · keep this page open', 'Couldn’t refresh · no current edits waiting'];
+  const possibleLabels = [...Object.values(labels), ...Object.values(deviceLabels)];
   return <div className="flex items-center gap-2 border-b border-gray-200 px-4 py-2 text-xs dark:border-gray-700">
     <div className="grid min-w-0 flex-1">
       {possibleLabels.map(text => <span key={text} aria-hidden="true" className="invisible col-start-1 row-start-1">{text || '\u00a0'}</span>)}
@@ -103,13 +112,14 @@ function Comparison({ change }: { change: Conflict }) {
 
 export function DeferredRecoveryBanner() {
   const preview = useDeferredPreview();
+  const deviceFailed = useDeviceWriteFailed();
   const status = useSyncStatus();
   const [busy, setBusy] = useState(false);
   const [expanded, setExpanded] = useState(false);
   const [failed, setFailed] = useState(false);
   if (!preview || preview.kind === 'matched') return null;
   if (preview.kind === 'unreadable') return <p role="alert" className="p-3">
-    Earlier changes couldn’t be read. Keep this browser’s data and contact support.
+    Earlier changes couldn’t be read. Keep this page open and contact support.
   </p>;
 
   async function openReview() {
@@ -129,7 +139,8 @@ export function DeferredRecoveryBanner() {
   const compare = preview.kind === 'conflict';
   const button = 'min-h-11 rounded border border-current px-3 font-medium disabled:opacity-60';
   return <div className="space-y-2 border-b border-sky-200 bg-sky-50 px-4 py-2 text-sm text-sky-900 dark:border-sky-800 dark:bg-sky-950 dark:text-sky-100">
-    <p>Earlier changes are waiting for your review.</p>
+    <p>Earlier changes need separate review.</p>
+    {deviceFailed && <p role="alert">Keep this page open to protect earlier changes until device storage works again.</p>}
     <button type="button" className={button} disabled={busy}
       onClick={() => compare ? void openReview() : setExpanded(!expanded)}>
       {busy ? 'Opening review…' : expanded && !compare ? 'Close review' : 'Review earlier changes'}

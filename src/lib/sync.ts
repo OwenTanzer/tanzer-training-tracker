@@ -164,6 +164,10 @@ export class SyncEngine {
   private candidate: { blob: Document; remote: Snapshot; recovery?: boolean } | null = null;
   private recoveries: { base: Document; local: Document }[];
   private lastConfirmed: Snapshot;
+  // The initial base can come from an offline cache. Only a live read or
+  // acknowledgement establishes a server match during this session.
+  private observedServer = false;
+  deviceWriteFailed = false;
   private deferred: { base: Document; local: Document }[];
   private running: Promise<void> | null = null;
   private stopped = false;
@@ -195,6 +199,14 @@ export class SyncEngine {
     const records = this.lastConfirmed.blob[collection];
     return Array.isArray(records) && records.some(record => record.id === id && equal(record, expected));
   }
+  // Scope inline warnings to the fields being edited. A checklist save also
+  // changes the dog's progress, but must not insert a warning above the list.
+  confirmedFields(collection: string, id: string, fields: Document): boolean {
+    const rows = this.lastConfirmed.blob[collection];
+    return Array.isArray(rows) && rows.some(row => row.id === id &&
+      Object.entries(fields).every(([key, value]) => equal(row[key], value)));
+  }
+  liveDocumentConfirmed(): boolean { return this.observedServer && this.activeDocumentConfirmed(); }
   activeDocumentConfirmed(): boolean { return equal(this.local, this.lastConfirmed.blob); }
 
   // Access does not depend on a network request or successful local storage.
@@ -254,7 +266,13 @@ export class SyncEngine {
   private emit() { if (!this.stopped) this.io.changed(this.local, this.status, this.conflicts); }
   persist(): boolean {
     const saved = this.io.persist(this.envelope());
-    if (!saved) { this.status = 'storage-error'; this.io.diagnostic('Local save failed', 'Pending edits remain in memory. Keep this page open.'); }
+    this.deviceWriteFailed = !saved;
+    if (!saved) {
+      this.status = 'storage-error';
+      this.io.diagnostic('Device copy unavailable', this.liveDocumentConfirmed()
+        ? 'Current data matches the server. Check earlier recovery separately.'
+        : 'Server save unconfirmed. Keep this page open.');
+    }
     return saved;
   }
   stage(blob: Document): boolean {
@@ -269,6 +287,7 @@ export class SyncEngine {
     return saved;
   }
   reconcile(remote: Snapshot): boolean {
+    this.observedServer = true;
     this.lastConfirmed = copy(remote);
     if (!this.recover()) return false;
     const result = merge(this.base, this.local, remote.blob);
@@ -340,6 +359,7 @@ export class SyncEngine {
         // Only this immutable snapshot was acknowledged. Newer local edits
         // remain pending and are persisted with the newly confirmed base.
         this.base = sent; this.revision = response.updatedAt;
+        this.observedServer = true;
         this.lastConfirmed = { blob: copy(sent), updatedAt: response.updatedAt };
         this.status = equal(this.base, this.local) ? 'synced' : 'pending';
         this.persist(); this.emit(); this.failures = 0;
