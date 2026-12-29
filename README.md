@@ -71,3 +71,13 @@ Run npm test, then node --test tests/feedback.worker.cjs after npm ci in both
 the root and worker directories. The latter checks local D1 without an email
 binding. Run node tests/feedback.browser.mjs with Playwright WebKit installed
 (PLAYWRIGHT_MODULE can point to the Playwright package).
+
+### Downloading your own training logs
+
+1. Open **Settings → Export training logs** while online. Choose one dog or all eligible dogs and both dates. Both dates count, using session days rather than upload times.
+2. Review the JSON preview. It contains dog aliases, dates, phases, counts of skills and milestones worked on, and distraction ratings. Aliases are specific to this file. Written notes are off by default. If you include notes, read them for names and other private details.
+3. Tap **Download JSON** and find `training-logs.json` in Downloads. Only give that file to a recipient you choose. You cannot recall a copy after sharing it.
+
+The export uses server-saved logs authored by the signed-in instructor with explicit shared visibility. It excludes red flags, private logs, incomplete legacy records without attribution or session dates, other instructors’ shared views, drafts, photos, locations and account identifiers. It sends nothing to an external service. Changed records must be reviewed again. A downloaded file is a snapshot and does not grant ongoing access.
+
+For a local mobile check, run `node tests/logExport.browser.mjs` with Playwright WebKit and Chrome. Set `PLAYWRIGHT_MODULE` and `CHROMIUM_EXECUTABLE` if needed. This test uses intercepted fictional accounts.
