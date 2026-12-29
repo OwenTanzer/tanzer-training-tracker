@@ -54,6 +54,8 @@ export interface DogPassBackLink {
 }
 
 export interface Dog {
+  warning?: string | null;
+  skippedDate?: string | null; // Local calendar date, independent of session history.
   retirements?: { retiredAt: string; reason: string | null; restoredAt: string | null }[];
   id: string;
   name: string;
