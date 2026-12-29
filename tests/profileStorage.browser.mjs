@@ -9,6 +9,10 @@ const { emptyDatabase } = await vite.ssrLoadModule('/src/data/db.ts');
 const fixture = emptyDatabase();
 fixture.folders = [{ id: 'folder', name: 'Synthetic dogs', parentFolderId: null, sortOrder: 0, createdDate: stamp, updatedDate: stamp }];
 fixture.dogs = [{ id: 'dog-1', name: 'Wisdom', folderId: 'folder', currentPhase: 'Phase 4', sortOrder: 0, profilePhoto: null, graduated: false, released: false, passBackCopies: [], passBackSource: null, createdDate: stamp, updatedDate: stamp }];
+fixture.milestoneTemplates = [{ id: 'decision', phase: 'Phase 4', title: 'Synthetic decision', sortOrder: 0,
+  isFinalOutcomeMilestone: true, repeatable: false, isTerminalOutcomeMilestone: false,
+  allowedOutcomes: ['accepted'], outcomeOptions: [{ id: 'accepted', label: 'Accepted', completesMilestone: true }],
+  createdDate: stamp, updatedDate: stamp }];
 let browser;
 try {
   await vite.listen(); const origin = 'http://127.0.0.1:' + vite.httpServer.address().port;
@@ -79,6 +83,8 @@ try {
       !window.dispatchEvent(new Event('beforeunload', { cancelable: true })));
     const during = await status.innerText();
     assert.equal(await protectedOnExit(), mode !== 'pending');
+    if (mode !== 'pending') await page.getByText(/Saving profile to server/).waitFor();
+    assert.equal(await page.getByText(/Profile save unconfirmed/).count(), 0);
     release();
     const succeeds = review || mode === 'denied';
     const retry = page.getByRole('button', { name: succeeds ? 'Retry storage' : 'Retry sync', exact: true });
@@ -88,6 +94,7 @@ try {
     assert.deepEqual(alerts, []);
     if (mode !== 'pending') assert.match(during, /keep this page open/i);
     if (!succeeds) {
+      if (mode !== 'pending') await page.getByText(/Profile save unconfirmed/).waitFor();
       assert.equal(writes, 0);
       assert.match(await label(), mode === 'pending' ? /Saved on this device/ : /keep this page open/i);
       blocked = false;
@@ -105,10 +112,19 @@ try {
       await page.getByRole('status').filter({ hasText: /^Saved to server$/ }).waitFor();
       await earlier.waitFor();
     }
+    if (mode === 'denied') {
+      const decision = page.getByLabel('Synthetic decision outcome');
+      await decision.selectOption('option:accepted');
+      await page.getByRole('status').filter({ hasText: /Current changes saved to server/ }).waitFor();
+      assert.equal(writes, 2);
+      assert.equal(remote.dogMilestoneCompletions[0].outcome, 'accepted');
+      assert.deepEqual(alerts, []);
+    }
     await page.reload();
     await page.getByRole('note').filter({ hasText: warning }).waitFor();
     if (review) await earlier.waitFor();
-    assert.equal(writes, 1);
+    assert.equal(writes, mode === 'denied' ? 2 : 1);
+    if (mode === 'denied') assert.equal(await page.getByLabel('Synthetic decision outcome').inputValue(), 'option:accepted');
     await context.close();
   }
 } finally { await browser?.close(); await vite.close(); }

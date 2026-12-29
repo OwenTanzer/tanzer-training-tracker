@@ -163,7 +163,7 @@ function EditReportForm({
     });
     if (!persisted) {
       setError(
-        "This log didn't save — your browser's storage is likely full. Try removing an old photo or log, then save again.",
+        "Could not confirm a device copy of this log edit. Check sync status before leaving.",
       );
       return;
     }
@@ -689,7 +689,7 @@ export function DogProfile() {
     const persisted = updateDog(dog.id, { profilePhoto: url });
     if (!persisted) {
       setPhotoError(
-        "Photo didn't save — your browser's storage is likely full. Try removing an old photo or log.",
+        "Could not confirm a device copy of this photo change. Check sync status before leaving.",
       );
     }
   }
@@ -773,7 +773,7 @@ export function DogProfile() {
       : markDogGraduated(dog.id, graduationDateDraft);
     if (!persisted) {
       setGraduationDateError(
-        "This graduation date didn't save — your browser's storage is likely full.",
+        "Could not confirm a device copy of this graduation date. Check sync status before leaving.",
       );
       return;
     }
@@ -820,8 +820,8 @@ export function DogProfile() {
 
   function handleMilestoneOutcomeChange(milestoneId: string, outcome: FinalOutcome | null) {
     if (!dog) return;
-    if (!setMilestoneOutcome(dog.id, milestoneId, outcome)) {
-      alert('Could not save this result. Check the current choices and available device storage, then try again.');
+    if (!setMilestoneOutcome(dog.id, milestoneId, outcome).applied) {
+      alert('Result not applied. Check the current milestone choices and try again.');
     }
   }
 

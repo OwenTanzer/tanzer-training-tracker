@@ -1539,17 +1539,17 @@ export function setMilestoneOutcome(
   dogId: string,
   milestoneTemplateId: string,
   outcome: FinalOutcome | null,
-): boolean {
+): { applied: false } | { applied: true; cached: boolean } {
   const template = db.milestoneTemplates.find((m) => m.id === milestoneTemplateId);
-  if (!template || template.repeatable || !db.dogs.some((d) => d.id === dogId)) return false;
-  if (outcome !== null && !isMilestoneOutcomeAllowed(template, outcome)) return false;
+  if (!template || template.repeatable || !db.dogs.some((d) => d.id === dogId)) return { applied: false };
+  if (outcome !== null && !isMilestoneOutcomeAllowed(template, outcome)) return { applied: false };
   applyMilestoneOutcomeState(dogId, milestoneTemplateId, outcome);
   const persisted = notify();
   logEvent(
     'Milestone outcome set',
     `dog ${dogId}, milestone ${milestoneTemplateId} -> ${outcome ?? 'cleared'}`,
   );
-  return persisted;
+  return { applied: true, cached: persisted };
 }
 
 // Records a new historical attempt on a repeatable final-outcome milestone
