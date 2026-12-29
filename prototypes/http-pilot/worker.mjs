@@ -3,9 +3,10 @@ import { authorizationServer, scope } from './oauth.mjs'
 import { OAuthResourceServer } from '@cloudflare/workers-oauth-provider'
 import { serve } from './reader.mjs'
 
-const issuer = 'https://pilot.invalid'
+const trial = typeof __FICTIONAL_TRIAL__ === 'undefined' ? null : __FICTIONAL_TRIAL__
+const issuer = trial ? trial.issuer : 'https://pilot.invalid'
 const resource = issuer + '/mcp'
-const callback = 'https://client.invalid/callback'
+const callback = trial ? trial.callback : 'https://client.invalid/callback'
 const auth = authorizationServer(issuer, resource)
 const deny = (status = 403) => new Response(null, { status })
 const now = () => Math.floor(Date.now() / 1000)
@@ -17,7 +18,21 @@ async function digest(value) {
 
 // Only bind this named entrypoint to a trusted operator service.
 export class PilotOperator extends WorkerEntrypoint {
+  // Only the named service binding receives these requests.
+  async fetch(request) {
+    if (request.method !== 'POST' || request.url !== 'https://operator.invalid/') return deny()
+    const { action, client, challenge } = await request.json()
+    if (action === 'register') return Response.json({ client:await this.register() })
+    if (action === 'issue') return Response.json(await this.issue(client,'A',challenge))
+    if (action === 'revoke' && client) {
+      await this.revoke(client)
+      return Response.json({ revoked:true })
+    }
+    return deny()
+  }
+
   async register() {
+    if (trial && !(now() < trial.until)) throw Error('Trial closed')
     const client = await auth.getOAuthApi(this.env).createClient({
       redirectUris: [callback], tokenEndpointAuthMethod: 'none', clientName: 'Pilot client',
     })
@@ -25,6 +40,7 @@ export class PilotOperator extends WorkerEntrypoint {
   }
 
   async issue(client, tenant, challenge) {
+    if (trial && !(now() + 900 <= trial.until)) throw Error('Too late to issue')
     if (!['A', 'B'].includes(tenant) || !/^[A-Za-z0-9_-]{43}$/.test(challenge)
       || !(await auth.getOAuthApi(this.env).lookupClient(client))) throw new Error('Invalid grant')
     await this.env.PILOT_GRANTS.prepare('DELETE FROM grants WHERE expires<=?').bind(now()).run()
@@ -38,9 +54,10 @@ export class PilotOperator extends WorkerEntrypoint {
   }
 
   async revoke(id) {
-    await this.env.PILOT_GRANTS.prepare(
-      'UPDATE grants SET revoked=?, invitation=NULL WHERE id=? AND revoked IS NULL'
-    ).bind(now(), id).run()
+    const row = await this.env.PILOT_GRANTS.prepare(
+      'UPDATE grants SET revoked=?, invitation=NULL WHERE id=? AND revoked IS NULL RETURNING id'
+    ).bind(now(), id).first()
+    if (!row) throw Error('No unrevoked grant')
   }
 }
 
@@ -51,15 +68,18 @@ async function authorize(request, env) {
   const grant = await api.parseAuthRequest(new Request(request.url))
   if (grant.redirectUri !== callback || grant.responseType !== 'code' || !grant.state
     || grant.scope.length !== 1 || grant.scope[0] !== scope || grant.resource !== resource
-    || grant.codeChallengeMethod !== 'S256' || !grant.codeChallenge) return deny()
+    || grant.codeChallengeMethod !== 'S256' || !/^[A-Za-z0-9_-]{43}$/.test(grant.codeChallenge)) return deny()
   if (request.method === 'GET') {
-    return new Response(`<!doctype html><title>Training pilot</title>
+    return new Response(`<!doctype html><meta name="viewport" content="width=device-width,initial-scale=1"><title>Training pilot</title>
+      <style>body{max-width:32rem;margin:8vh auto;padding:1rem;font:1rem/1.5 system-ui;color:#173745;overflow-wrap:anywhere}h1{font-size:1.45rem}input,button{box-sizing:border-box;width:100%;min-height:48px;padding:.6rem;font:inherit;margin:.4rem 0;border:1px solid #21675c;border-radius:.5rem}button{background:#21675c;color:white}</style>
       <h1>Allow read-only access to fictional December 2026 sessions?</h1>
-      <p>Only continue with your own operator invitation for client.invalid. Access ends within 15 minutes.</p>
+      <p>Only continue with your own operator invitation for ${new URL(callback).hostname}. Access ends within 15 minutes.</p>
+      <p>Give the operator only this public challenge from the connection you started. Keep the page address private.</p>
+      <code>${grant.codeChallenge}</code>
       <form method="post"><label>One-use invitation <input name="invite" type="password" autocomplete="off" required></label>
       <button>Allow fictional log access</button></form>`, {
       headers: { 'Content-Type': 'text/html; charset=utf-8',
-        'Content-Security-Policy': "default-src 'none'; frame-ancestors 'none'; base-uri 'none'" },
+        'Content-Security-Policy': "default-src 'none'; style-src 'unsafe-inline'; frame-ancestors 'none'; base-uri 'none'" },
     })
   }
   if (request.method !== 'POST' || request.headers.get('Origin') !== issuer) return deny()
@@ -95,6 +115,11 @@ async function route(request, env, ctx) {
   const url = new URL(request.url)
   const origin = request.headers.get('Origin')
   if (url.origin !== issuer || (origin !== null && origin !== issuer)) return deny()
+  if (trial) {
+    if (!(now() < trial.until)) return deny(410)
+    if (url.href.length > 4096) return deny(414)
+    if (!env.TRIAL_LIMIT || !(await env.TRIAL_LIMIT.limit({ key:'trial' })).success) return deny(429)
+  }
   if (url.pathname !== '/authorize' && url.search) return deny(400)
   if (request.method === 'POST') {
     const reader = request.body?.getReader()
@@ -129,7 +154,7 @@ export default {
     try { response = await route(request, env, ctx) } catch { response = deny(400) }
     const headers = new Headers(response.headers)
     headers.set('Cache-Control', 'no-store')
-    headers.set('Referrer-Policy', 'no-referrer')
+    headers.set('Referrer-Policy', 'same-origin')
     return new Response(response.body, { status: response.status, headers })
   },
 }

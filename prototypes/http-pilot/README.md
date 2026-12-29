@@ -1,4 +1,5 @@
 # Fictional training logs over Streamable HTTP
+See [the time-limited fictional HTTPS trial](HOSTING.md) for the separate opt-in build and WebKit test.
 
 This isolated Cloudflare Worker runs locally with a real OAuth code exchange and a standard MCP client. No Tracker bindings, accounts, external calls, domain, public registration or deployment are required. The checked-in configuration deliberately lacks both stores and uses reserved .invalid hosts. Do not point this Worker at live data.
 
