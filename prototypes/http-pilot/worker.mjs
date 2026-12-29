@@ -73,10 +73,13 @@ async function authorize(request, env) {
     return new Response(`<!doctype html><meta name="viewport" content="width=device-width,initial-scale=1"><title>Training pilot</title>
       <style>body{max-width:32rem;margin:8vh auto;padding:1rem;font:1rem/1.5 system-ui;color:#173745;overflow-wrap:anywhere}h1{font-size:1.45rem}input,button{box-sizing:border-box;width:100%;min-height:48px;padding:.6rem;font:inherit;margin:.4rem 0;border:1px solid #21675c;border-radius:.5rem}button{background:#21675c;color:white}</style>
       <h1>Allow read-only access to fictional December 2026 sessions?</h1>
+      ${trial?.pairing ? `<p>Confirm this connection to ${new URL(callback).hostname} with the operator.
+      Share only the public reference <strong>PAIRING_REFERENCE</strong>. Wait for confirmation before continuing.</p>
+      <form method="post"><input type="hidden" name="decision" value="allow">` : `
       <p>Only continue with your own operator invitation for ${new URL(callback).hostname}. Access ends within 15 minutes.</p>
       <p>Give the operator only this public challenge from the connection you started. Keep the page address private.</p>
       <code>${grant.codeChallenge}</code>
-      <form method="post"><label>One-use invitation <input name="invite" type="password" autocomplete="off" required></label>
+      <form method="post"><label>One-use invitation <input name="invite" type="password" autocomplete="off" required></label>`}
       <button>Allow fictional log access</button></form>`, {
       headers: { 'Content-Type': 'text/html; charset=utf-8',
         'Content-Security-Policy': "default-src 'none'; style-src 'unsafe-inline'; frame-ancestors 'none'; base-uri 'none'" },
