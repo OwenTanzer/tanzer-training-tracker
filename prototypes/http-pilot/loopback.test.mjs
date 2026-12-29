@@ -11,7 +11,7 @@ test('pinned local origin, operator pairing, JSON-only MCP and shutdown', async 
   const issuer = 'https://fictional-local.trycloudflare.com'
   const callback = 'https://client.invalid/return'
   const resource = issuer+'/mcp'
-  const trial = await listen(callback,()=>now)
+  const trial = await listen(()=>now)
   t.after(()=>trial.close())
   function local(url,init={}) {
     const headers = Object.fromEntries(new Headers(init.headers))
@@ -29,9 +29,26 @@ test('pinned local origin, operator pairing, JSON-only MCP and shutdown', async 
     })
   }
   assert.equal((await local(resource)).status,503)
-  await assert.rejects(trial.start('https://spoof.invalid'))
-  const client = await trial.start(issuer)
-  await assert.rejects(trial.start(issuer))
+  assert.throws(()=>trial.pin('https://spoof.invalid'))
+  trial.pin(issuer)
+  assert.throws(()=>trial.pin(issuer))
+  const discovery = await local(resource,{method:'POST',body:'{}'})
+  assert.equal(discovery.status,401)
+  const advertised = discovery.headers.get('www-authenticate').match(/resource_metadata="([^"]+)"/)[1]
+  const initial = await (await local(advertised)).json()
+  assert.equal(initial.resource,resource)
+  const authorization = issuer+'/.well-known/oauth-authorization-server'
+  const before = await (await local(authorization)).json()
+  assert.equal(before.issuer,issuer)
+  assert.equal(before.registration_endpoint,undefined)
+  for (const path of ['/activate','/register','/issue','/oauth/register','/approve','/operator'])
+    assert.equal((await local(path,{method:'POST'})).status,404)
+  assert.equal((await local(before.authorization_endpoint)).status,403)
+  assert.equal((await local(before.token_endpoint,{method:'POST'})).status,403)
+  await assert.rejects(trial.approve('12345678'))
+  await assert.rejects(trial.activate('https://client.invalid/*'))
+  const client = await trial.activate(callback)
+  await assert.rejects(trial.activate(callback))
   for (const path of ['/register','/issue','/revoke','/operator','/private','/cdn-cgi/handler/scheduled',
     '/authorize/../mcp','//other.invalid/','/mcp?url=anything','/oauth/register','/'])
     assert.equal((await local(path)).status,404)
@@ -47,6 +64,8 @@ test('pinned local origin, operator pairing, JSON-only MCP and shutdown', async 
   assert.equal(info.resource,resource)
   assert.deepEqual(info.authorization_servers,[issuer])
   const as = await (await local(issuer+'/.well-known/oauth-authorization-server')).json()
+  for (const key of ['issuer','authorization_endpoint','token_endpoint'])
+    assert.equal(as[key],before[key])
   assert.equal(as.issuer,issuer)
   assert.equal(as.registration_endpoint,undefined)
   const verifier = randomBytes(32).toString('base64url')
