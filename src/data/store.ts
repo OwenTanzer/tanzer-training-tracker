@@ -114,9 +114,9 @@ export function isReportServerConfirmed(report: TrainingReport): boolean {
 export function useReportServerConfirmed(report: TrainingReport | null): boolean {
   return useSyncExternalStore(subscribe, () => report !== null && isReportServerConfirmed(report));
 }
-export function useUnstoredDog(dog: Dog): boolean {
+export function useUnstoredDogFields(id: string, fields: Partial<Dog>): boolean {
   return useSyncExternalStore(subscribe, () =>
-    !!engine?.deviceWriteFailed && !engine.confirmedRecord('dogs', dog.id, dog));
+    !!engine?.deviceWriteFailed && !engine.confirmedFields('dogs', id, fields));
 }
 export function useDeviceWriteFailed(): boolean {
   return useSyncExternalStore(subscribe, () => engine?.deviceWriteFailed ?? false);

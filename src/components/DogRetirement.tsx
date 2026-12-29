@@ -1,10 +1,11 @@
 import { useState } from 'react';
-import { updateDog } from '../data/store';
+import { updateDog, useUnstoredDogFields } from '../data/store';
 import { isRetired, retirementChange } from '../lib/retirement';
 import type { Dog } from '../types';
 
 export function DogRetirement({ dog }: { dog: Dog }) {
   const [editing, setEditing] = useState(false);
+  const unstored = useUnstoredDogFields(dog.id, { retirements: dog.retirements });
   const retired = isRetired(dog);
   const records = dog.retirements ?? [];
   const current = retired ? records.at(-1) : null;
@@ -13,7 +14,6 @@ export function DogRetirement({ dog }: { dog: Dog }) {
   const button = 'min-h-11 rounded-lg border px-4 font-medium';
 
   function save(reason?: string) {
-    // DogNotice tracks this profile against the last acknowledged record.
     updateDog(dog.id, retirementChange(dog, new Date().toISOString(), reason));
     setEditing(false);
   }
@@ -28,6 +28,7 @@ export function DogRetirement({ dog }: { dog: Dog }) {
           </div>
         )}
       </div>
+      {unstored && <p role="alert">Retirement change unconfirmed. Keep this page open and check sync.</p>}
       {editing && !retired ? (
         <form className="space-y-3 rounded-lg border p-3" onSubmit={(event) => {
           event.preventDefault();

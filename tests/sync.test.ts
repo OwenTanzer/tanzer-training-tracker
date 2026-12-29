@@ -417,3 +417,14 @@ test('storage failure distinguishes cached data, live confirmation and a newer o
     assert.equal(h.writes(), 1);
   } finally { h.stop(); }
 });
+
+test('profile warnings compare only their own fields while checklist progress changes', () => {
+  const h = harness({ dogs: [{ id: 'fixture', graduationProgress: 0, warning: 'Keep' }] });
+  const e = h.create();
+  try {
+    assert.equal(e.confirmedFields('dogs', 'fixture', { warning: 'Keep', skippedDate: undefined }), true);
+    assert.equal(e.confirmedFields('dogs', 'fixture', { graduationProgress: 3 }), false);
+    assert.equal(e.confirmedFields('dogs', 'fixture', { warning: null }), false);
+    assert.equal(e.confirmedFields('dogs', 'fixture', { retirements: [{ retiredAt: 'today' }] }), false);
+  } finally { h.stop(); }
+});

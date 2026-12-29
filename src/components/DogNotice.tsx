@@ -1,6 +1,6 @@
 import { useState } from 'react';
 import { localSessionDate } from '../../shared/sessionDate';
-import { updateDog, useCurrentLocalDate, useUnstoredDog } from '../data/store';
+import { updateDog, useCurrentLocalDate, useUnstoredDogFields } from '../data/store';
 import { isCurrentlyAssigned } from '../lib/dailyWork';
 import type { Dog } from '../types';
 
@@ -26,7 +26,7 @@ export function SkipToday({ dog, skipped, compact = false }: { dog: Dog; skipped
 
 export function DogNotice({ dog }: { dog: Dog }) {
   const [draft, setDraft] = useState<string | null>(null);
-  const unstored = useUnstoredDog(dog);
+  const unstored = useUnstoredDogFields(dog.id, { warning: dog.warning, skippedDate: dog.skippedDate });
   const today = useCurrentLocalDate();
   const skipped = dog.skippedDate === today;
 

@@ -199,6 +199,13 @@ export class SyncEngine {
     const records = this.lastConfirmed.blob[collection];
     return Array.isArray(records) && records.some(record => record.id === id && equal(record, expected));
   }
+  // Scope inline warnings to the fields being edited. A checklist save also
+  // changes the dog's progress, but must not insert a warning above the list.
+  confirmedFields(collection: string, id: string, fields: Document): boolean {
+    const rows = this.lastConfirmed.blob[collection];
+    return Array.isArray(rows) && rows.some(row => row.id === id &&
+      Object.entries(fields).every(([key, value]) => equal(row[key], value)));
+  }
   liveDocumentConfirmed(): boolean { return this.observedServer && this.activeDocumentConfirmed(); }
   activeDocumentConfirmed(): boolean { return equal(this.local, this.lastConfirmed.blob); }
 
