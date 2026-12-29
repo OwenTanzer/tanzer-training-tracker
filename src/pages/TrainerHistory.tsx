@@ -4,7 +4,7 @@ import { calendarDateAtLocalNoon } from '../../shared/sessionDate';
 import { formatTrainerSince } from '../../shared/trainerSince';
 import { useState, type ReactNode } from 'react';
 import { DailyWorkBadge } from '../components/DailyWorkStatus';
-import { dailyWorkSurfaceClass } from '../lib/dailyWork';
+import { dailyWorkSurfaceClass, isCurrentlyAssigned } from '../lib/dailyWork';
 import { Link } from 'react-router-dom';
 import {
   Dog as DogIcon,
@@ -133,7 +133,7 @@ export function TrainerHistory() {
             to="/red-flags"
             className="flex items-center gap-1.5 rounded-md border border-red-300 px-3 py-1.5 text-sm font-medium text-red-500 hover:bg-red-50 dark:hover:bg-red-950"
           >
-            <Flag className="h-4 w-4" /> Red Flags
+            <Flag className="h-4 w-4" /> Flagged Logs
           </Link>
           <Link
             to="/folders"
@@ -185,13 +185,14 @@ export function TrainerHistory() {
             <li key={dog.id}>
               <Link
                 to={`/dog/${dog.id}`}
-                className={`flex items-center justify-between rounded-xl border p-3 text-sm hover:border-sky-400 ${dailyWorkSurfaceClass(dailySessionCounts[dog.id] ?? 0)}`}
+                className={`flex items-center justify-between rounded-xl border p-3 text-sm hover:border-sky-400 ${dailyWorkSurfaceClass(dailySessionCounts[dog.id] ?? 0, dog.skippedDate === today && isCurrentlyAssigned(dog))}`}
               >
-                <span className="flex items-center gap-2 font-medium text-gray-900 dark:text-gray-100">
+                <span className="flex min-w-0 flex-wrap items-center gap-2 font-medium text-gray-900 dark:text-gray-100">
                   {dog.name}
+                  {dog.skippedDate === today && <span className="text-xs font-semibold">Skipped today</span>}
                   <DailyWorkBadge count={dailySessionCounts[dog.id] ?? 0} />
                 </span>
-                <span className="text-xs text-gray-500">{formatLastWorked(lastWorkedDate)}</span>
+                <span className="text-xs text-gray-700 dark:text-gray-200">{formatLastWorked(lastWorkedDate)}</span>
               </Link>
             </li>
           ))}
@@ -219,7 +220,7 @@ export function TrainerHistory() {
                 <Link
                   key={dog.id}
                   to={`/dog/${dog.id}`}
-                  className={`flex items-center gap-2 rounded-xl border p-2 hover:border-sky-400 ${dailyWorkSurfaceClass(dailySessionCounts[dog.id] ?? 0)}`}
+                  className={`flex items-center gap-2 rounded-xl border p-2 hover:border-sky-400 ${dailyWorkSurfaceClass(dailySessionCounts[dog.id] ?? 0, dog.skippedDate === today && isCurrentlyAssigned(dog))}`}
                 >
                   <div className="h-10 w-10 shrink-0 overflow-hidden rounded-full bg-gray-100 dark:bg-gray-800 flex items-center justify-center text-gray-400 dark:text-gray-500">
                     {dog.profilePhoto ? (

@@ -51,7 +51,8 @@ export function isDogNeedingAttention(
   );
 }
 
-export function dailyWorkSurfaceClass(count: number): string {
+export function dailyWorkSurfaceClass(count: number, skipped = false): string {
+  if (skipped) return 'border-gray-400 bg-gray-200 dark:border-gray-500 dark:bg-gray-700';
   const level = dailyWorkLevel(count);
   if (level === 'multiple') {
     return 'border-sky-300 bg-sky-50 dark:border-sky-700 dark:bg-sky-950/50';
