@@ -15,20 +15,25 @@ const paths = new Map([
 const reject = status => new Response(null,{status})
 const seconds = () => Math.floor(Date.now()/1000)
 
-export async function listen(callback, clock=seconds) {
-  const target = new URL(callback)
-  if (target.protocol!=='https:' || target.href!==callback || target.username || target.password ||
-      target.port || target.search || target.hash || !target.hostname.includes('.') ||
-      target.hostname.endsWith('.trycloudflare.com')) throw Error('Check callback')
-  let mf, operator, issuer, client, grant, active = false
+export async function listen(clock=seconds) {
+  let mf, operator, issuer, client, grant, activating = false, active = false
   const pending = new Map()
   const deadline = clock()+1800
   let budget = 300
 
-  async function start(origin) {
+  function pin(origin) {
     if (issuer || !/^https:\/\/[a-z0-9-]{3,63}\.trycloudflare\.com$/.test(origin))
       throw Error('Invalid or already pinned issuer')
     issuer = origin
+  }
+
+  async function activate(callback) {
+    if (!issuer || activating || mf || clock()+900>deadline) throw Error('Activation unavailable')
+    const target = new URL(callback)
+    if (target.protocol!=='https:' || target.href!==callback || target.username || target.password ||
+        callback.includes('*') || /[?#]/.test(callback) || target.port || target.search || target.hash || !target.hostname.includes('.') ||
+        target.hostname.endsWith('.trycloudflare.com')) throw Error('Check callback')
+    activating = true // reserve this activation before the first await
     const bundle = await build({entryPoints:['worker.mjs'],bundle:true,write:false,
       format:'esm',conditions:['worker','workerd'],external:['node:*','cloudflare:*'],
       define:{__FICTIONAL_TRIAL__:JSON.stringify({issuer,callback,until:deadline,pairing:true})}})
@@ -72,7 +77,7 @@ export async function listen(callback, clock=seconds) {
 
   async function route(req) {
     if (clock()>=deadline) return reject(410)
-    if (!active) return reject(503)
+    if (!issuer) return reject(503)
     if (--budget<0) return reject(429)
     if (req.headers.host!==new URL(issuer).host || req.headers['x-forwarded-proto']!=='https' ||
         req.headers.upgrade || (req.headers.origin && req.headers.origin!==issuer)) return reject(403)
@@ -80,6 +85,22 @@ export async function listen(callback, clock=seconds) {
     if (!paths.has(path) || (path!=='/authorize' && path!==req.url)) return reject(404)
     if (!paths.get(path).includes(req.method)) return reject(405)
     if (req.url.length>4096) return reject(414)
+    if (!active) {
+      const scope = ['training.logs:read']
+      if (path==='/.well-known/oauth-authorization-server') return Response.json({
+        issuer, authorization_endpoint:issuer+'/authorize', token_endpoint:issuer+'/oauth/token',
+        response_types_supported:['code'], grant_types_supported:['authorization_code','refresh_token'],
+        scopes_supported:scope, code_challenge_methods_supported:['S256'],
+        token_endpoint_auth_methods_supported:['none'],
+      })
+      if (path==='/.well-known/oauth-protected-resource/mcp') return Response.json({
+        resource:issuer+'/mcp', authorization_servers:[issuer], scopes_supported:scope,
+      })
+      if (path==='/mcp') return new Response(null,{status:401,headers:{
+        'WWW-Authenticate':'Bearer resource_metadata="'+issuer+'/.well-known/oauth-protected-resource/mcp"',
+      }})
+      return reject(403)
+    }
     const url = new URL(issuer+req.url)
     const headers = new Headers()
     for (const key of ['accept','content-type','origin','authorization','mcp-protocol-version']) {
@@ -141,11 +162,11 @@ export async function listen(callback, clock=seconds) {
     pending.clear()
     await mf?.dispose()
   }
-  return {port:server.address().port,start,approve,revoke,close}
+  return {port:server.address().port,pin,activate,approve,revoke,close}
 }
 
 if (process.argv[1] && import.meta.url===pathToFileURL(process.argv[1]).href) {
-  const trial = await listen(process.argv[2])
+  const trial = await listen()
   const input = createInterface({input:process.stdin})
   console.log('Loopback only',trial.port)
   const timer = setTimeout(()=>input.close(),1800000)
@@ -156,7 +177,12 @@ if (process.argv[1] && import.meta.url===pathToFileURL(process.argv[1]).href) {
       else if (/^approve [a-f0-9]{8}$/.test(line)) {
         await trial.approve(line.slice(8))
         console.log('Approved for one submission')
-      } else console.log('Public client ID',await trial.start(line))
+      } else if (line.startsWith('activate ')) {
+        console.log('Public client ID',await trial.activate(line.slice(9)))
+      } else {
+        trial.pin(line)
+        console.log('Discovery only')
+      }
     }
   } finally { clearTimeout(timer); await trial.close() }
 }
