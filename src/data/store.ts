@@ -114,6 +114,16 @@ export function isReportServerConfirmed(report: TrainingReport): boolean {
 export function useReportServerConfirmed(report: TrainingReport | null): boolean {
   return useSyncExternalStore(subscribe, () => report !== null && isReportServerConfirmed(report));
 }
+export function useUnstoredDog(dog: Dog): boolean {
+  return useSyncExternalStore(subscribe, () =>
+    !!engine?.deviceWriteFailed && !engine.confirmedRecord('dogs', dog.id, dog));
+}
+export function useDeviceWriteFailed(): boolean {
+  return useSyncExternalStore(subscribe, () => engine?.deviceWriteFailed ?? false);
+}
+export function useStorageErrorServerMatch(): boolean {
+  return useSyncExternalStore(subscribe, () => syncStatus === 'storage-error' && !!engine?.liveDocumentConfirmed());
+}
 export function useActiveDocumentServerConfirmed(): boolean {
   return useSyncExternalStore(subscribe, () => engine?.activeDocumentConfirmed() ?? false);
 }
@@ -245,7 +255,13 @@ if (typeof window !== 'undefined') {
     if (document.visibilityState === 'visible') void retrySync();
   });
   window.addEventListener('beforeunload', (event) => {
-    if (syncStatus === 'storage-error') { event.preventDefault(); event.returnValue = ''; }
+    // A failed cache refresh alone is safe after a live server match.
+    // Protect volatile edits even during a PUT and across account changes.
+    if (hasMemorySyncRecovery() ||
+        (syncStatus === 'storage-error' && (!engine?.liveDocumentConfirmed() || syncConflicts.length))) {
+      event.preventDefault();
+      event.returnValue = '';
+    }
   });
 }
 

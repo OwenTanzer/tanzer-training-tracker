@@ -1,6 +1,6 @@
 import { useState } from 'react';
 import { localSessionDate } from '../../shared/sessionDate';
-import { updateDog, useCurrentLocalDate } from '../data/store';
+import { updateDog, useCurrentLocalDate, useUnstoredDog } from '../data/store';
 import { isCurrentlyAssigned } from '../lib/dailyWork';
 import type { Dog } from '../types';
 
@@ -16,9 +16,7 @@ export function SkipToday({ dog, skipped, compact = false }: { dog: Dog; skipped
         : 'min-h-11 rounded-lg border px-3 text-sm font-medium'}
       onClick={() => {
         // Undo must never turn into a new skip if midnight passed mid-tap.
-        if (!updateDog(dog.id, { skippedDate: skipped ? null : localSessionDate() })) {
-          alert('Local save failed. Keep this page open and check sync.');
-        }
+        updateDog(dog.id, { skippedDate: skipped ? null : localSessionDate() });
       }}
     >
       {action}
@@ -28,13 +26,13 @@ export function SkipToday({ dog, skipped, compact = false }: { dog: Dog; skipped
 
 export function DogNotice({ dog }: { dog: Dog }) {
   const [draft, setDraft] = useState<string | null>(null);
+  const unstored = useUnstoredDog(dog);
   const today = useCurrentLocalDate();
   const skipped = dog.skippedDate === today;
 
   function save(warning: string | null) {
-    if (warning !== dog.warning && !updateDog(dog.id, { warning })) {
-      alert('Local save failed. Keep this page open and check sync.');
-    }
+    // updateDog returns device persistence, while the server write is async.
+    if (warning !== dog.warning) updateDog(dog.id, { warning });
     setDraft(null);
   }
 
@@ -75,6 +73,9 @@ export function DogNotice({ dog }: { dog: Dog }) {
             )}
           </div>
         </form>
+      )}
+      {unstored && (
+        <p role="alert">Profile save unconfirmed. Keep this page open and check sync.</p>
       )}
       <p role="status">{skipped && 'Skipped today. Needs Attention resumes at local midnight.'}</p>
     </section>

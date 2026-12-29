@@ -5,7 +5,6 @@ import type { Dog } from '../types';
 
 export function DogRetirement({ dog }: { dog: Dog }) {
   const [editing, setEditing] = useState(false);
-  const [failed, setFailed] = useState(false);
   const retired = isRetired(dog);
   const records = dog.retirements ?? [];
   const current = retired ? records.at(-1) : null;
@@ -14,7 +13,8 @@ export function DogRetirement({ dog }: { dog: Dog }) {
   const button = 'min-h-11 rounded-lg border px-4 font-medium';
 
   function save(reason?: string) {
-    setFailed(!updateDog(dog.id, retirementChange(dog, new Date().toISOString(), reason)));
+    // DogNotice tracks this profile against the last acknowledged record.
+    updateDog(dog.id, retirementChange(dog, new Date().toISOString(), reason));
     setEditing(false);
   }
 
@@ -28,7 +28,6 @@ export function DogRetirement({ dog }: { dog: Dog }) {
           </div>
         )}
       </div>
-      {failed && <p role="alert">Local save failed. Keep this page open until sync confirms the change.</p>}
       {editing && !retired ? (
         <form className="space-y-3 rounded-lg border p-3" onSubmit={(event) => {
           event.preventDefault();

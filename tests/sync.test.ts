@@ -389,3 +389,31 @@ test('an older profile review keeps newer retirement metadata and separate earne
     assert.equal(h.writes(), 1);
   } finally { h.stop(); }
 });
+
+test('storage failure distinguishes cached data, live confirmation and a newer offline profile', async () => {
+  const h = harness({ dogs: [{ id: 'fixture', warning: 'old' }] });
+  const engine = h.create();
+  try {
+    h.setQuota(true);
+    h.setMode('offline');
+    await engine.flush();
+    assert.equal(engine.deviceWriteFailed, true);
+    assert.equal(engine.liveDocumentConfirmed(), false);
+    h.setMode('online');
+    await engine.flush();
+    assert.equal(engine.liveDocumentConfirmed(), true);
+    h.setMode('offline');
+    assert.equal(engine.stage({ dogs: [{ id: 'fixture', warning: 'new' }] }), false);
+    await engine.flush();
+    assert.equal(engine.liveDocumentConfirmed(), false);
+    h.setMode('online');
+    await engine.flush();
+    assert.equal(engine.liveDocumentConfirmed(), true);
+    assert.equal(engine.deviceWriteFailed, true);
+    assert.deepEqual(h.remote().dogs, [{ id: 'fixture', warning: 'new' }]);
+    h.setQuota(false);
+    await engine.flush();
+    assert.equal(engine.deviceWriteFailed, false);
+    assert.equal(h.writes(), 1);
+  } finally { h.stop(); }
+});
