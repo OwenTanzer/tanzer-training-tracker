@@ -45,7 +45,7 @@ try {
     const dates = { createdDate: stamp, updatedDate: stamp };
     blob.folders = [{ id: 'f', name: 'Roster', parentFolderId: null, sortOrder: 0, ...dates }];
     blob.pinnedFolderId = 'f';
-    blob.dogs = ['Maple', 'Indigo', 'Clover'].map((name, sortOrder) => ({
+    blob.dogs = ['Maple', 'Indigo', 'Clover', 'Birch'].map((name, sortOrder) => ({
       id: name, name, sortOrder, folderId: 'f', currentPhase: 'Phase 1', graduationProgress: 0,
       profilePhoto: '/fixture.jpg', graduated: false, released: false, ...dates,
     }));
@@ -75,7 +75,7 @@ try {
     };
     await page.goto(origin + '/');
     await folder();
-    assert.deepEqual(await order(), ['Maple', 'Indigo', 'Clover']);
+    assert.deepEqual(await order(), ['Maple', 'Indigo', 'Clover', 'Birch']);
     await indigo.tap();
     await tap('Retire dog');
     await tap('Cancel');
@@ -98,7 +98,7 @@ try {
     await page.goto(origin + '/red-flags');
     await page.getByText('Original note').first().waitFor();
     await folder();
-    assert.deepEqual(await order(), ['Maple', 'Indigo', 'Clover']);
+    assert.deepEqual(await order(), ['Maple', 'Indigo', 'Clover', 'Birch']);
     await page.getByRole('link', { name: /Indigo.*Retired/ }).waitFor();
     const label = indigo.getByText('Retired', { exact: true });
     const colors = await label.evaluate(el => {
@@ -110,32 +110,73 @@ try {
     assert.notEqual(colors[1], await cards.first().evaluate(el => getComputedStyle(el.parentElement).backgroundColor));
     console.log('Retired card and label', colors);
 
-    // Long-press the retired card and drag it ahead of Maple.
     const cdp = await context.newCDPSession(page);
-    const touch = (type, box) => cdp.send('Input.dispatchTouchEvent', {
-      type, touchPoints: box ? [{ x: box.x + 30, y: box.y + box.height / 2 }] : [],
-    });
-    await indigo.scrollIntoViewIfNeeded();
-    const start = await indigo.boundingBox();
-    const end = await cards.first().boundingBox();
-    await touch('touchStart', start);
-    await page.waitForTimeout(550);
-    const savedOrder = synced();
-    // Start across the row before moving up so pan-y doesn't take over.
-    await touch('touchMove', { ...start, x: start.x + 35 });
-    await touch('touchMove', { ...end, x: end.x + 35 });
-    await page.waitForTimeout(100);
-    await touch('touchEnd');
-    await savedOrder;
+    let writes = 0;
+    page.on('request', request => { if (request.method() === 'PUT') writes++; });
+    async function drag(cancel) {
+      await indigo.evaluate(el => el.scrollIntoView({ block: 'center' }));
+      const start = await indigo.boundingBox();
+      const end = await cards.nth(3).boundingBox();
+      const touch = (type, step) => cdp.send('Input.dispatchTouchEvent', {
+        type, touchPoints: step === undefined ? [] : [{
+          x: start.x + 30,
+          y: start.y + start.height / 2 + (end.y - start.y + (end.height - start.height) / 2) * step / 12,
+        }],
+      });
+      await page.evaluate(() => {
+        window.pointerEvents = [];
+        for (const type of ['pointercancel', 'pointerup']) {
+          window.addEventListener(type, () => window.pointerEvents.push(type), { once: true });
+        }
+      });
+      await touch('touchStart', 0);
+      await page.waitForTimeout(600);
+      for (let i = 1; i <= (cancel ? 6 : 12); i++) {
+        await touch('touchMove', i);
+        await page.waitForTimeout(35);
+      }
+      await touch(cancel ? 'touchCancel' : 'touchEnd');
+      await page.waitForTimeout(400);
+      console.log(width, await page.evaluate(() => window.pointerEvents), await order(), writes);
+      assert.deepEqual(await page.evaluate(() => window.pointerEvents), [cancel ? 'pointercancel' : 'pointerup']);
+    }
+
+    // A quick upward swipe on a card should still scroll a short viewport.
+    await page.setViewportSize({ width, height: 480 });
+    await page.evaluate(() => window.scrollTo(0, 0));
+    const card = await cards.first().boundingBox();
+    for (const [type, offset] of [['touchStart', 0], ['touchMove', 70], ['touchMove', 120], ['touchEnd', null]]) {
+      await cdp.send('Input.dispatchTouchEvent', {
+        type, touchPoints: offset === null ? [] : [{ x: card.x + 30, y: card.y + 30 - offset }],
+      });
+    }
+    await page.waitForFunction(() => window.scrollY > 0);
+    await page.setViewportSize({ width, height: 844 });
     await page.reload();
     await indigo.waitFor();
-    assert.deepEqual(await order(), ['Indigo', 'Maple', 'Clover']);
+    assert.equal(writes, 0);
+    await drag(true);
+    assert.equal(writes, 0);
+    assert.deepEqual(await order(), ['Maple', 'Indigo', 'Clover', 'Birch']);
+    await page.reload();
+    await indigo.waitFor();
+    assert.deepEqual(await order(), ['Maple', 'Indigo', 'Clover', 'Birch']);
+    await Promise.all([synced(), drag(false)]);
+    assert.equal(writes, 1);
+    await page.reload();
+    await indigo.waitFor();
+    assert.deepEqual(await order(), ['Maple', 'Clover', 'Birch', 'Indigo']);
     await page.getByText('Retired dogs (1)').tap();
     await page.getByText('Indigo · View or restore').tap();
     await Promise.all([synced(), tap('Restore dog')]);
     await folder();
-    assert.deepEqual(await order(), ['Indigo', 'Maple', 'Clover']);
+    assert.deepEqual(await order(), ['Maple', 'Clover', 'Birch', 'Indigo']);
+    await page.reload();
+    await indigo.waitFor();
+    assert.deepEqual(await order(), ['Maple', 'Clover', 'Birch', 'Indigo']);
     assert.equal(await label.count(), 0);
+    await page.goto(origin + '/');
+    await indigo.first().waitFor();
     const restored = (await read()).blob;
     assert(restored.dogs[1].retirements[0].restoredAt);
     assert.equal(restored.dogs[1].profilePhoto, '/fixture.jpg');
