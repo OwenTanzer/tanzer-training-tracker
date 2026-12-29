@@ -1,5 +1,4 @@
 import assert from 'node:assert/strict'
-import { resolve } from 'node:path'
 import { test } from 'node:test'
 import { createRequire } from 'node:module'
 import { createHash, randomBytes } from 'node:crypto'
@@ -10,7 +9,10 @@ import { Client } from '@modelcontextprotocol/sdk/client/index.js'
 import { StreamableHTTPClientTransport } from '@modelcontextprotocol/sdk/client/streamableHttp.js'
 import { plan } from './hosting.mjs'
 
-const { webkit } = createRequire(import.meta.url)(process.env.PLAYWRIGHT_MODULE || 'playwright')
+const require = createRequire(import.meta.url)
+const { webkit } = require(process.env.PLAYWRIGHT_MODULE || 'playwright')
+// Windows cannot exec the extensionless POSIX shim. Run the locked CLI with Node.
+const wrangler = require.resolve('../../worker/node_modules/wrangler/bin/wrangler.js')
 const input = { subdomain:'sandbox',callback:'https://test-client.invalid/oauth/return',
   account:'2'.repeat(32),kv:'1'.repeat(32),database:'11111111-1111-1111-1111-111111111111',namespace:'12345' }
 
@@ -21,8 +23,8 @@ test('Wrangler build through browser approval, MCP and shutdown',async t=>{
   const folder = await mkdtemp('.host-check-')
   t.after(()=>rm(folder,{recursive:true,force:true}))
   await writeFile(folder+'/worker.json',JSON.stringify(worker))
-  execFileSync(resolve('../../worker/node_modules/.bin/wrangler'),
-    ['deploy','--dry-run','--config','worker.json','--outdir','build'],{
+  execFileSync(process.execPath,
+    [wrangler,'deploy','--dry-run','--config','worker.json','--outdir','build'],{
       cwd:folder,env:{...process.env,WRANGLER_SEND_METRICS:'false'},stdio:'pipe' })
   const script = await readFile(folder+'/build/worker.js','utf8')
   const {issuer,callback} = trial
@@ -117,8 +119,8 @@ test('Wrangler build through browser approval, MCP and shutdown',async t=>{
   // Rebuild the generated configuration with a window that already ended.
   const expired = plan(input,Date.now()-1900000)
   await writeFile(folder+'/worker.json',JSON.stringify(expired.worker))
-  execFileSync(resolve('../../worker/node_modules/.bin/wrangler'),
-    ['deploy','--dry-run','--config','worker.json','--outdir','closed'],{
+  execFileSync(process.execPath,
+    [wrangler,'deploy','--dry-run','--config','worker.json','--outdir','closed'],{
       cwd:folder,env:{...process.env,WRANGLER_SEND_METRICS:'false'},stdio:'pipe' })
   const closed = new Miniflare(convertV4MiniflareOptions({
     modules:true,script:await readFile(folder+'/closed/worker.js','utf8'),
