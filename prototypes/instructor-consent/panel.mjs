@@ -38,7 +38,7 @@ export async function showConsent(root, preview, actions) {
       const details = add(entry, 'details', '')
       add(details, 'summary', reads.length + (reads.length === 1 ? ' read' : ' reads'))
       for (const time of reads) add(details, 'p', date(time))
-      if (!row.revoked && row.expires * 1000 > Date.now()) {
+      if (!row.revoked) {
         button(entry, 'Revoke access', async () => {
           await actions.revoke(row.id)
           status.textContent = 'Access revoked.'

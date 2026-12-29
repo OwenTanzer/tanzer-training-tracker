@@ -17,9 +17,14 @@ try {
         if (id !== 'one' || choice !== 'allow') throw Error()
         const now = Date.now()/1000
         rows.push({ ...preview, first_day:preview.from, last_day:preview.through, approved:now,
-          expires:now+900, fields:JSON.stringify(preview.fields), active:true, reads:JSON.stringify([now]) })
+          expires:now+30, fields:JSON.stringify(preview.fields), active:true, reads:JSON.stringify([now]) })
       },
       revoke:async id=>{ rows.find(row=>row.id===id).revoked=true },
+    }
+    const serverNow = Date.now.bind(Date)
+    window.skew = (seconds, active) => {
+      Date.now = () => serverNow() + seconds * 1000
+      rows[0].active = active
     }
     window.mount = () => window.showConsent(document.querySelector('main'),preview,actions)
     await window.mount()
@@ -29,8 +34,16 @@ try {
   await page.evaluate(()=>window.mount())
   await page.getByText('Allow read access').tap()
   await page.getByText('1 read').tap()
+  for (const [seconds, active] of [[901,false],[60,true]]) {
+    await page.evaluate(([offset,state])=>window.skew(offset,state),[seconds,active])
+    await page.getByText('Refresh access history').tap()
+    await page.locator('article').getByText(active ? /Active/ : /awaiting connection/).waitFor()
+    assert.equal(await page.getByText('Revoke access').count(),1)
+  }
   await page.getByText('Revoke access').tap()
   await page.getByText('Access revoked.').waitFor()
+  await page.locator('article').getByText(/Revoked/).waitFor()
+  assert.equal(await page.getByText('Revoke access').count(),0)
   assert.equal(await page.locator('img').count(),0)
   assert.ok(await page.evaluate(()=>document.documentElement.scrollWidth<=innerWidth))
   console.log('WebKit touch passed')
