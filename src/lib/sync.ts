@@ -2,7 +2,7 @@
 // Record IDs are stable across retries; a lost acknowledgement is reconciled
 // against base instead of replaying a create action with a new ID.
 export type Document = Record<string, unknown>;
-export type Conflict = { collection: string; id?: string; local: unknown; remote: unknown; deletionBlocked?: boolean; folderMovesOnly?: boolean; source?: 'device' };
+export type Conflict = { collection: string; id?: string; local: unknown; remote: unknown; deletionBlocked?: boolean; folderMovesOnly?: boolean; source?: 'device'; profileFields?: string[]; earlierBlocked?: boolean };
 export type Snapshot = { blob: Document; updatedAt: string };
 export type Envelope = { base: Document; local: Document; revision: string | null; batchId: string; recoveries?: { base: Document; local: Document }[]; deferred?: { base: Document; local: Document }[] };
 export type Status = 'idle' | 'syncing' | 'synced' | 'pending' | 'conflict' | 'storage-error' | 'auth' | 'rejected';
@@ -97,6 +97,37 @@ export function merge(base: Document, local: Document, remote: Document): { blob
   }
   return { blob, conflicts };
 }
+// Device recovery compares two full snapshots. An explicit earlier choice
+// may replace only fields edited relative to that branch's own base.
+function profileChoice(c: Conflict, base: Document): Conflict {
+  if (c.collection !== 'dogs' || c.local === undefined || c.remote === undefined) return c;
+  const blocked = { ...c, earlierBlocked: true };
+  if (!c.id || !records(base.dogs)) return blocked;
+  const original = base.dogs.find(d => d.id === c.id);
+  const earlier = c.local as Document, current = c.remote as Document;
+  if (!original || original.createdDate !== earlier.createdDate || original.createdDate !== current.createdDate ||
+      Object.keys(original).some(k => !Object.hasOwn(earlier, k))) return blocked;
+
+  const changed = (dog: Document, key: string) => !equal(original[key], dog[key]);
+  const fields = Object.keys(earlier).filter(k => k !== 'updatedDate' && changed(earlier, k) && !equal(earlier[k], current[k]));
+  // Never splice historical arrays or combine incompatible status transitions.
+  const independent = ['name', 'warning', 'profilePhoto', 'skippedDate', 'excludedFromStats'];
+  const groups = [
+    ['folderId', 'sortOrder'],
+    ['graduated', 'graduatedDate', 'released', 'releasedDate', 'releasedByTerminalOutcome',
+      'currentPhase', 'graduationProgress', 'graduationStatus'],
+  ];
+  for (const key of fields) {
+    if (independent.includes(key)) continue;
+    const group = groups.find(keys => keys.includes(key));
+    if (!group || group.some(k => k !== key && changed(current, k) && !equal(earlier[k], current[k]))) return blocked;
+  }
+  if (!fields.length) return blocked;
+  const proposed = { ...current };
+  for (const key of fields) proposed[key] = earlier[key];
+  return { ...c, local: proposed, profileFields: fields };
+}
+
 export function applyChoice(blob: Document, conflict: Conflict, value: unknown) {
   if (conflict.folderMovesOnly && records(value) && records(blob.folders)) {
     const moves = new Map(value.map(f => [f.id, f.parentFolderId]));
@@ -281,7 +312,7 @@ export class SyncEngine {
       const earlier = this.recoveries[0];
       const result = merge(earlier.base, earlier.local, this.local);
       if (result.conflicts.length) {
-        this.conflicts = result.conflicts.map(c => ({ ...c, source: 'device' }));
+        this.conflicts = result.conflicts.map(c => ({ ...profileChoice(c, earlier.base), source: 'device' }));
         this.candidate = { blob: result.blob, remote: { blob: copy(this.local), updatedAt: this.revision! }, recovery: true };
         this.status = 'conflict'; this.persist(); this.emit(); return false;
       }
@@ -332,7 +363,7 @@ export class SyncEngine {
   resolve(index: number, side: 'local' | 'remote') {
     if (!this.candidate) return false;
     const conflict = this.conflicts[index];
-    if (!conflict || (conflict.deletionBlocked && conflict[side] === undefined)) return false;
+    if (!conflict || (side === 'local' && conflict.earlierBlocked) || (conflict.deletionBlocked && conflict[side] === undefined)) return false;
     // Keep the unresolved alternatives until the device can retain recovery state.
     this.status = 'conflict';
     if (!this.persist()) { this.emit(); return false; }

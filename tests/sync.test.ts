@@ -464,3 +464,50 @@ test('only a live match of every earlier dog edit suppresses stale review, witho
     assert.equal(h.writes(), 0);
   } finally { h.stop(); }
 });
+
+test('explicit device profile choices preserve newer history and separate work', async () => {
+  const original = { id: 'd', name: 'Original', warning: 'First', updatedDate: '2026-01-01' };
+  const earlier = { ...original, warning: 'Earlier', updatedDate: '2026-02-01' };
+  const current = { ...original, name: 'Current name', warning: 'Current', updatedDate: '2026-03-01',
+    retirements: [{ retiredAt: 'January', restoredAt: 'February' }, { retiredAt: 'March', restoredAt: null }] };
+  const credit = { id: 'credit', dogId: 'd' };
+  for (const side of ['local', 'remote'] as const) {
+    const server = { dogs: [current], reports: [] };
+    const h = harness(server);
+    try {
+      const deferred = [{ base: { dogs: [original], reports: [] }, local: { dogs: [earlier], reports: [credit] } }];
+      const e = h.create({ base: server, local: server, deferred, revision: 'r0', batchId: 'choice' });
+      assert.equal(await e.resumeRecovery(), true);
+      assert.deepEqual(e.conflicts[0].profileFields, ['warning']);
+      assert.deepEqual(e.conflicts[0].local, { ...current, warning: 'Earlier' });
+      assert.deepEqual(e.envelope().recoveries, deferred);
+      h.setQuota(true);
+      assert.equal(e.resolve(0, side), false);
+      assert.deepEqual(e.envelope().recoveries, deferred);
+      h.setQuota(false);
+      assert.equal(e.resolve(0, side), true);
+      await e.flush();
+      assert.deepEqual(h.remote(), { dogs: [{ ...current, warning: side === 'local' ? 'Earlier' : 'Current' }], reports: [credit] });
+    } finally { h.stop(); }
+  }
+});
+
+test('unsafe device choices keep competing histories, missing fields and dependent deletions recoverable', async () => {
+  const dog = { id: 'd', name: 'Base', warning: 'Keep' };
+  const current = { dogs: [{ ...dog, retirements: [{ retiredAt: 'March', restoredAt: null }] }],
+    reports: [{ id: 'new', dogId: 'd' }] };
+  for (const dogs of [[{ ...dog, retirements: [{ retiredAt: 'April', restoredAt: null }] }],
+    [{ id: 'd', name: 'Edited' }], []]) {
+    const h = harness(current);
+    try {
+      const deferred = [{ base: { dogs: [dog], reports: [] }, local: { dogs, reports: [] } }];
+      const e = h.create({ base: current, local: current, deferred, revision: 'r0', batchId: 'blocked' });
+      assert.equal(await e.resumeRecovery(), true);
+      assert.equal(dogs.length ? e.conflicts[0].earlierBlocked : e.conflicts[0].deletionBlocked, true);
+      assert.equal(e.resolve(0, 'local'), false);
+      assert.equal(await e.deferRecovery(), true);
+      assert.deepEqual(h.saved().deferred, deferred);
+      assert.equal(h.writes(), 0);
+    } finally { h.stop(); }
+  }
+});

@@ -79,6 +79,25 @@ try {
     assert.equal(await review.count(), matched ? 0 : 1);
     assert.equal(writes, 1);
     console.log('Retired, reloaded, retried with retained branch', { matched });
+    if (!matched) {
+      const history = structuredClone(remote.dogs[0].retirements);
+      await review.tap();
+      const earlier = page.getByRole('heading', { name: 'Earlier version', exact: true }).locator('..');
+      await earlier.getByRole('button', { name: 'Use this version' }).tap();
+      await tap('Cancel');
+      assert.equal(writes, 1);
+      await earlier.getByRole('button', { name: 'Use this version' }).tap();
+      await tap('Confirm choice');
+      await page.getByRole('status').filter({ hasText: /^Saved to server$/ }).waitFor();
+      assert.equal(writes, 2);
+      assert.equal(remote.dogs[0].warning, 'Synthetic earlier note');
+      assert.deepEqual(remote.dogs[0].retirements, history);
+      assert.equal(remote.dogs[0].name, 'Indigo');
+      await page.reload();
+      await page.getByRole('button', { name: 'Restore dog' }).waitFor();
+      assert.equal(await review.count(), 0);
+      console.log('Explicit earlier choice preserved retirement and current name after reload');
+    }
     await context.close();
   }
 } finally { await browser?.close(); await vite.close(); }

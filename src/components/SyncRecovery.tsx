@@ -29,6 +29,7 @@ export function SyncRecovery() {
   const conflict = conflicts[0];
   if (!conflict) return null;
   const currentChoice = choice?.conflict === conflict ? choice.side : null;
+  const fields = conflict.profileFields?.map(k => k.replace(/([A-Z])/g, ' $1').toLowerCase()).join(', ');
   const deviceRecovery = conflict.source === 'device';
   return <main className="mx-auto max-w-2xl space-y-4 p-4">
     <h1 className="text-xl font-semibold">Your changes need attention</h1>
@@ -47,17 +48,20 @@ export function SyncRecovery() {
     {message && <p role="status">{message}</p>}
     <button disabled={retrying} className="rounded border px-3 py-2" onClick={() => { setRetrying(true); void retrySync().finally(() => setRetrying(false)); }}>Retry recovery</button>
     <p className="font-medium">{versionLabel(conflict.local ?? conflict.remote)} · {conflicts.length} remaining</p>
+    {fields && <p>Only these fields differ between the choices — {fields}. Other current details stay in place.</p>}
+    {conflict.earlierBlocked && <p role="alert">The earlier copy can’t be applied safely. Continue to the app to keep both copies for later, or choose the current version to give up the earlier edits to this dog.</p>}
     {conflict.deletionBlocked && <p>New or changed records still depend on this item. Keep it here so those records remain accessible; you can review and remove them in the app afterward.</p>}
     <div className="grid gap-4 sm:grid-cols-2">
       {(['local', 'remote'] as const).map(side => <section key={side} className="min-w-0 rounded-xl border p-3">
         <h2 className="mb-3 font-semibold">{deviceRecovery ? (side === 'local' ? 'Earlier version' : 'Current version') : (side === 'local' ? 'This device’s version' : 'Server version')}</h2>
         <div className="max-h-72 overflow-auto"><Version value={conflict[side]} /></div>
-        <button disabled={conflict.deletionBlocked && conflict[side] === undefined} onClick={() => setChoice({ side, conflict })} className="mt-3 rounded bg-sky-600 px-3 py-2 text-white">Use this version</button>
+        <button disabled={(side === 'local' && conflict.earlierBlocked) || (conflict.deletionBlocked && conflict[side] === undefined)} onClick={() => setChoice({ side, conflict })} className="mt-3 rounded bg-sky-600 px-3 py-2 text-white">Use this version</button>
       </section>)}
     </div>
     {choice && !currentChoice && <p role="status">The versions changed. Review them again before choosing.</p>}
     {currentChoice && <div className="space-y-2 rounded border p-3">
-      <p>Keep {deviceRecovery ? (currentChoice === 'local' ? 'the earlier' : 'the current') : (currentChoice === 'local' ? 'this device’s' : 'the server')} version? The competing version will not be used for this record.</p>
+      {fields ? <p>Use the {currentChoice === 'local' ? 'earlier' : 'current'} values for {fields}? All other current fields will stay the same.</p> :
+      <p>Keep {deviceRecovery ? (currentChoice === 'local' ? 'the earlier' : 'the current') : (currentChoice === 'local' ? 'this device’s' : 'the server')} version? The competing version will not be used for this record.</p>}
       <button className="rounded bg-sky-600 px-3 py-2 text-white" onClick={() => { const stored = resolveSyncConflict(0, currentChoice, conflict); setChoice(null); if (!stored) setMessage('The choice was not stored. Both versions remain available. Continue to the app now, or retry recovery later.'); }}>Confirm choice</button>
       <button className="ml-3 px-3 py-2" onClick={() => setChoice(null)}>Cancel</button>
     </div>}
