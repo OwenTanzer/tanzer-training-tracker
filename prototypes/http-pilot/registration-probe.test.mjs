@@ -226,26 +226,116 @@ test('connector receipt retains only fixed stages, relative times and process ou
   assert.doesNotMatch(JSON.stringify(events),/PRIVATE|127\.0\.0\.1/)
 })
 
-test('external guard tears down once on deadline, exit, error or operator stop',async()=>{
+async function guarded(teardown,verifyRemoved=()=>true) {
   const { guard } = await import('./connector-receipt.mjs')
   const { EventEmitter } = await import('node:events')
   const { PassThrough } = await import('node:stream')
+  const child = Object.assign(new EventEmitter(),{stdout:new PassThrough(),stderr:new PassThrough()})
+  const events = [], timers = new Map()
+  let now = 0
+  const stop = guard(child,event=>events.push(event),teardown,{
+    clock:()=>now,verifyRemoved,
+    schedule:(fn,ms)=>{timers.set(ms,fn);return ms},
+    cancel:id=>timers.delete(id),
+  })
+  function fire(ms) {
+    assert.ok(timers.has(ms))
+    now+=ms
+    timers.get(ms)()
+  }
+  return {child,events,timers,stop,fire}
+}
+const tick = ()=>new Promise(resolve=>setImmediate(resolve))
+
+test('deadline, exit, error and operator races share one verified completion',async()=>{
   for (const reason of ['deadline','connector-ended','connector-failed','operator-stop']) {
-    const child = Object.assign(new EventEmitter(),{stdout:new PassThrough(),stderr:new PassThrough()})
-    const events = []
-    let timeout,now=0,removed=0
-    const stop = guard(child,e=>events.push(e),()=>removed++,{
-      clock:()=>now,schedule:(fn,ms)=>{assert.equal(ms,1620000);timeout=fn},cancel:()=>{},
-    })
-    if (reason==='deadline') {now=1620000;timeout()}
+    let removals = 0, checks = 0
+    const {child,events,timers,stop,fire} = await guarded(()=>removals++,()=>{checks++;return true})
+    if (reason==='deadline') fire(1620000)
     if (reason==='connector-ended') child.emit('close',1,null)
     if (reason==='connector-failed') child.emit('error',new Error('PRIVATE'))
-    stop()
-    timeout()
-    assert.equal(removed,1)
-    assert.deepEqual(events[1],{stage:reason,ms:now})
+    const done = stop()
+    child.stdout.destroy()
+    assert.equal(stop(),done)
+    assert.equal((await done).removed,true)
+    assert.equal(removals,1)
+    assert.equal(checks,1)
+    assert.equal(timers.size,0)
+    assert.ok(events.some(e=>e.stage===reason))
+    assert.equal(events.filter(e=>e.stage==='removal-verified').length,1)
     assert.doesNotMatch(JSON.stringify(events),/PRIVATE/)
-    child.stdout.end()
-    child.stderr.end()
+  }
+})
+
+test('rejected and throwing teardown never leak or certify absence',async()=>{
+  for (const remove of [async()=>{throw Error('PRIVATE')},()=>{throw Error('PRIVATE')}]) {
+    const {stop,events} = await guarded(remove,async()=>{throw Error('PRIVATE')})
+    assert.deepEqual(await stop(),{removed:false,teardown:'failed',check:'failed'})
+    assert.deepEqual(events.map(e=>e.stage),['starting','operator-stop','teardown-failed','removal-unverified'])
+    assert.doesNotMatch(JSON.stringify(events),/PRIVATE/)
+  }
+  for (const value of [false,undefined,1,'true']) {
+    const {stop} = await guarded(()=>true,()=>value)
+    assert.equal((await stop()).removed,false)
+  }
+})
+
+test('hung teardown and verification abort separately and late rejection stays handled',async()=>{
+  let rejectLate, removalSignal, checkSignal
+  const {stop,fire,timers,events} = await guarded(signal=>{
+    removalSignal = signal
+    return new Promise((_,reject)=>{rejectLate=reject})
+  },signal=>{checkSignal=signal;return new Promise(()=>{})})
+  const done = stop()
+  await tick()
+  assert.ok(timers.has(1620000))
+  fire(10000)
+  await tick()
+  assert.ok(removalSignal.aborted && timers.has(1620000))
+  fire(5000)
+  assert.deepEqual(await done,{removed:false,teardown:'timeout',check:'timeout'})
+  assert.ok(checkSignal.aborted)
+  rejectLate(Error('PRIVATE'))
+  await tick()
+  assert.equal(timers.size,0)
+  assert.equal(events.filter(e=>e.stage==='removal-unverified').length,1)
+  assert.doesNotMatch(JSON.stringify(events),/PRIVATE/)
+})
+
+test('loss of either private diagnostic pipe triggers shutdown without operator input',async()=>{
+  for (const name of ['stdout','stderr']) for (const how of ['error','end','close']) {
+    let count = 0
+    const {child,events,stop} = await guarded(()=>count++)
+    const stream = child[name]
+    if (how==='error') stream.emit('error',Error('PRIVATE'))
+    if (how==='end') stream.end()
+    if (how==='close') stream.destroy()
+    await tick()
+    assert.equal(count,1)
+    child.emit('close',1,null)
+    await stop()
+    assert.equal(count,1)
+    assert.ok(events.some(e=>e.stage==='diagnostics-lost'))
+    assert.doesNotMatch(JSON.stringify(events),/PRIVATE/)
+  }
+})
+
+test('independent absence check requires both exact IDs and two explicit absent results',async()=>{
+  const { containerCheck } = await import('./connector-receipt.mjs')
+  const a = 'a'.repeat(64), b = 'b'.repeat(64)
+  assert.throws(()=>containerCheck(a,a))
+  assert.throws(()=>containerCheck(a,'short'))
+  for (const error of [null,{code:125},{code:'ENOENT'},{code:1,killed:true},{code:1}]) {
+    const checked = []
+    const verify = containerCheck(a,b,(program,args,options,cb)=>{
+      assert.equal(program,'podman')
+      assert.deepEqual(args.slice(0,2),['container','exists'])
+      assert.equal(options.timeout,4000)
+      checked.push(args[2])
+      cb(args[2]===a ? {code:1} : error)
+    })
+    const {stop} = await guarded(()=>{},verify)
+    assert.equal((await stop()).removed,error?.code===1 && !error.killed)
+    assert.deepEqual(checked,[a,b])
   }
 })
