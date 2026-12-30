@@ -81,6 +81,10 @@ let generation = 0;
 export type SyncStatus = Status;
 let syncStatus: SyncStatus = 'idle';
 let engine: SyncEngine | null = null;
+let outboxFailure: string | null = null;
+export function useOutboxFailure() { return useSyncExternalStore(subscribe, () => outboxFailure); }
+// Join a staged write or reconcile its unchanged snapshot on retry.
+export function waitForReportSync() { return engine?.flush(); }
 // Retain failed local writes across in-page expiry/logout, scoped to their
 // instructor. These snapshots are volatile, never evidence of device storage.
 const memoryOutboxes = new Map<string, Envelope>();
@@ -165,6 +169,7 @@ export async function hydrateFromServer(instructorId: string, token: string | nu
   const acquired = await acquireAccountLock(instructorId, myGeneration);
   if (myGeneration !== generation) return;
   if (!acquired) throw new Error('This account is open in another tab. Finish or back up unfinished work there before closing it, then retry here. Closing can lose work held only in that page.');
+  outboxFailure = null;
   currentInstructorId = instructorId;
   storeToken = token;
   const durable = loadOutbox(instructorId);
@@ -208,7 +213,8 @@ export async function hydrateFromServer(instructorId: string, token: string | nu
       if (myGeneration !== generation) return false;
       let before: Envelope | null = null;
       try { before = loadOutbox(instructorId); } catch { /* Preserve the failed snapshot in memory. */ }
-      const saved = saveOutbox(instructorId, entry);
+      outboxFailure = null;
+      const saved = saveOutbox(instructorId, entry, detail => { outboxFailure = detail; });
       if (saved || (equal(entry.base, entry.local) && !entry.recoveries?.length && !entry.deferred?.length)) {
         memoryOutboxes.delete(instructorId); memoryOutboxBases.delete(instructorId);
       } else {
@@ -444,6 +450,7 @@ export function resetLocalStore(): void {
   releaseAccountLock?.();
   releaseAccountLock = null;
   db = emptyDatabase();
+  outboxFailure = null;
   currentInstructorId = null;
   storeToken = null;
   hydrated = false;

@@ -2,7 +2,7 @@
 // Record IDs are stable across retries; a lost acknowledgement is reconciled
 // against base instead of replaying a create action with a new ID.
 export type Document = Record<string, unknown>;
-export type Conflict = { collection: string; id?: string; local: unknown; remote: unknown; deletionBlocked?: boolean; folderMovesOnly?: boolean; source?: 'device' };
+export type Conflict = { collection: string; id?: string; local: unknown; remote: unknown; deletionBlocked?: boolean; folderMovesOnly?: boolean; source?: 'device'; profileFields?: string[]; earlierBlocked?: boolean };
 export type Snapshot = { blob: Document; updatedAt: string };
 export type Envelope = { base: Document; local: Document; revision: string | null; batchId: string; recoveries?: { base: Document; local: Document }[]; deferred?: { base: Document; local: Document }[] };
 export type Status = 'idle' | 'syncing' | 'synced' | 'pending' | 'conflict' | 'storage-error' | 'auth' | 'rejected';
@@ -97,6 +97,37 @@ export function merge(base: Document, local: Document, remote: Document): { blob
   }
   return { blob, conflicts };
 }
+// Device recovery compares two full snapshots. An explicit earlier choice
+// may replace only fields edited relative to that branch's own base.
+function profileChoice(c: Conflict, base: Document): Conflict {
+  if (c.collection !== 'dogs' || c.local === undefined || c.remote === undefined) return c;
+  const blocked = { ...c, earlierBlocked: true };
+  if (!c.id || !records(base.dogs)) return blocked;
+  const original = base.dogs.find(d => d.id === c.id);
+  const earlier = c.local as Document, current = c.remote as Document;
+  if (!original || original.createdDate !== earlier.createdDate || original.createdDate !== current.createdDate ||
+      Object.keys(original).some(k => !Object.hasOwn(earlier, k))) return blocked;
+
+  const changed = (dog: Document, key: string) => !equal(original[key], dog[key]);
+  const fields = Object.keys(earlier).filter(k => k !== 'updatedDate' && changed(earlier, k) && !equal(earlier[k], current[k]));
+  // Never splice historical arrays or combine incompatible status transitions.
+  const independent = ['name', 'warning', 'profilePhoto', 'skippedDate', 'excludedFromStats'];
+  const groups = [
+    ['folderId', 'sortOrder'],
+    ['graduated', 'graduatedDate', 'released', 'releasedDate', 'releasedByTerminalOutcome',
+      'currentPhase', 'graduationProgress', 'graduationStatus'],
+  ];
+  for (const key of fields) {
+    if (independent.includes(key)) continue;
+    const group = groups.find(keys => keys.includes(key));
+    if (!group || group.some(k => k !== key && changed(current, k) && !equal(earlier[k], current[k]))) return blocked;
+  }
+  if (!fields.length) return blocked;
+  const proposed = { ...current };
+  for (const key of fields) proposed[key] = earlier[key];
+  return { ...c, local: proposed, profileFields: fields };
+}
+
 export function applyChoice(blob: Document, conflict: Conflict, value: unknown) {
   if (conflict.folderMovesOnly && records(value) && records(blob.folders)) {
     const moves = new Map(value.map(f => [f.id, f.parentFolderId]));
@@ -115,6 +146,30 @@ export type DeferredPreview =
   | { kind: 'matched' | 'unreadable' }
   | { kind: 'conflict'; conflict: Conflict }
   | { kind: 'changes'; changes: Conflict[] };
+
+// A later server edit (for example retirement) can change the whole dog
+// without undoing any earlier field. Only relax the read-only preview for
+// one profile-only branch. Never use this to merge or discard a snapshot.
+function confirmedProfileEdit(current: Document, branch: NonNullable<Envelope['deferred']>[number]): boolean {
+  const { dogs: before, ...base } = branch.base;
+  const { dogs: after, ...local } = branch.local;
+  const server = current.dogs;
+  if (!records(before) || !records(after) || !records(server) ||
+      !equal(base, local) || before.length !== after.length) return false;
+  const canonical = (v: unknown): v is string => typeof v === 'string' &&
+    Number.isFinite(Date.parse(v)) && new Date(v).toISOString() === v;
+  return after.every((dog, i) => {
+    const original = before[i];
+    if (equal(original, dog)) return true;
+    const live = server.find(row => row.id === dog.id);
+    if (!live || original.id !== dog.id || !dog.id) return false;
+    const fields = Object.keys(dog).filter(k => k !== 'updatedDate' && !equal(original[k], dog[k]));
+    return Object.keys(original).every(k => Object.hasOwn(dog, k)) &&
+      fields.length > 0 && fields.every(k => Object.hasOwn(live, k) && equal(dog[k], live[k])) &&
+      (equal(original.updatedDate, dog.updatedDate) || equal(live.updatedDate, dog.updatedDate) ||
+        (canonical(dog.updatedDate) && canonical(live.updatedDate) && live.updatedDate > dog.updatedDate));
+  });
+}
 
 // Simulate the same ordered recovery without consuming branches, writing
 // storage, or promoting old edits into the automatic upload queue.
@@ -185,13 +240,16 @@ export class SyncEngine {
   envelope(): Envelope { return { base: this.base, local: this.local, revision: this.revision, batchId: this.batchId,
     ...(this.recoveries.length ? { recoveries: copy(this.recoveries) } : {}),
     ...(this.deferred.length ? { deferred: copy(this.deferred) } : {}) }; }
-  private previewCache?: { local: Document; branches: NonNullable<Envelope['deferred']>; preview: DeferredPreview };
+  private previewCache?: { confirmed: Snapshot; local: Document; branches: NonNullable<Envelope['deferred']>; preview: DeferredPreview };
   deferredPreview(): DeferredPreview | null {
     if (!this.deferred.length) return null;
     const cached = this.previewCache;
-    if (cached && cached.local === this.local && cached.branches === this.deferred) return cached.preview;
-    const preview = previewDeferred(this.local, this.deferred);
-    this.previewCache = { local: this.local, branches: this.deferred, preview };
+    if (cached && cached.confirmed === this.lastConfirmed && cached.local === this.local && cached.branches === this.deferred) return cached.preview;
+    let preview = previewDeferred(this.local, this.deferred);
+    if (preview.kind === 'conflict' && preview.conflict.collection === 'dogs' &&
+        this.deferred.length === 1 && this.liveDocumentConfirmed() &&
+        confirmedProfileEdit(this.local, this.deferred[0])) preview = { kind: 'matched' };
+    this.previewCache = { confirmed: this.lastConfirmed, local: this.local, branches: this.deferred, preview };
     return preview;
   }
   deferredCount(): number { return this.deferred.length; }
@@ -254,7 +312,7 @@ export class SyncEngine {
       const earlier = this.recoveries[0];
       const result = merge(earlier.base, earlier.local, this.local);
       if (result.conflicts.length) {
-        this.conflicts = result.conflicts.map(c => ({ ...c, source: 'device' }));
+        this.conflicts = result.conflicts.map(c => ({ ...profileChoice(c, earlier.base), source: 'device' }));
         this.candidate = { blob: result.blob, remote: { blob: copy(this.local), updatedAt: this.revision! }, recovery: true };
         this.status = 'conflict'; this.persist(); this.emit(); return false;
       }
@@ -305,7 +363,7 @@ export class SyncEngine {
   resolve(index: number, side: 'local' | 'remote') {
     if (!this.candidate) return false;
     const conflict = this.conflicts[index];
-    if (!conflict || (conflict.deletionBlocked && conflict[side] === undefined)) return false;
+    if (!conflict || (side === 'local' && conflict.earlierBlocked) || (conflict.deletionBlocked && conflict[side] === undefined)) return false;
     // Keep the unresolved alternatives until the device can retain recovery state.
     this.status = 'conflict';
     if (!this.persist()) { this.emit(); return false; }

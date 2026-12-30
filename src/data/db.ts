@@ -1,3 +1,4 @@
+import { deviceWriteFailure } from '../lib/deviceWrite';
 import type { Envelope } from '../lib/sync';
 import { legacySessionDate, storedLocalCalendarDate } from '../../shared/sessionDate';
 import type {
@@ -425,7 +426,15 @@ export function loadOutbox(instructorId: string): Envelope | null {
   if (!entry.base || !entry.local || typeof entry.batchId !== 'string' || [entry.recoveries, entry.deferred].some(branches => branches !== undefined && (!Array.isArray(branches) || branches.some(r => !r || !r.base || !r.local)))) throw new Error('Saved changes could not be read. Keep this browser data and contact support.');
   return entry;
 }
-export function saveOutbox(instructorId: string, entry: Envelope): boolean {
-  try { localStorage.setItem(`abbys-dog-chej:outbox:${instructorId}`, JSON.stringify(entry)); return true; }
-  catch { return false; }
+export function saveOutbox(instructorId: string, entry: Envelope, failed?: (detail: string) => void): boolean {
+  let value = '';
+  try {
+    value = JSON.stringify(entry);
+    localStorage.setItem(`abbys-dog-chej:outbox:${instructorId}`, value);
+    return true;
+  } catch (error) {
+    const branches = (entry.deferred?.length ?? 0) + (entry.recoveries?.length ?? 0);
+    failed?.(deviceWriteFailure(error, value.length) + ' · recovery copies ' + Math.min(branches, 2) + (branches > 2 ? '+' : ''));
+    return false;
+  }
 }
