@@ -170,3 +170,172 @@ test('private stdin lifecycle terminates listener and emits no input values', {t
   assert.equal(errors,'')
   await assert.rejects(check(),{code:'ECONNREFUSED'})
 })
+
+test('stable mode isolates one fixed HTTPS origin and loopback port',async t=>{
+  const stable = 'tracker-dcr-lab.tanzer.systems'
+  const origin = 'https://'+stable
+  const app = await probe(()=>{},()=>0,'stable')
+  t.after(()=>app.close())
+  assert.equal(app.port,18931)
+  for (const other of [issuer,origin+'/',origin+':443',origin+'.invalid','https://tanzer.systems',
+    'http://'+stable,origin+'?x','https://evil@'+stable]) assert.throws(()=>app.pin(other))
+  app.pin(origin)
+  assert.throws(()=>app.pin(origin))
+  const quick = await fixture(t)
+  assert.throws(()=>quick.app.pin(origin))
+  function get(hostname,path=metadata) {
+    return new Promise((resolve,reject)=>{
+      const req = request({host:'127.0.0.1',port:app.port,path,
+        headers:{host:hostname,'x-forwarded-proto':'https'}},res=>{
+        let body = ''
+        res.on('data',chunk=>{body+=chunk})
+        res.on('end',()=>resolve({status:res.statusCode,body}))
+      })
+      req.on('error',reject)
+      req.end()
+    })
+  }
+  assert.equal((await get(host)).status,403)
+  const before = JSON.parse((await get(stable)).body)
+  assert.equal(before.issuer,origin)
+  assert.equal(before.registration_endpoint,undefined)
+  app.arm()
+  app.invoke()
+  assert.equal(JSON.parse((await get(stable)).body).registration_endpoint,origin+endpoint)
+  assert.equal((await get(stable,'/authorize')).status,403)
+  assert.equal((await get(stable,'/oauth/token')).status,403)
+  assert.equal((await get(stable,'/data')).status,404)
+  app.disarm()
+  assert.equal((await get(stable)).status,410)
+})
+
+test('connector receipt retains only fixed stages, relative times and process outcome',async()=>{
+  const { observe } = await import('./connector-receipt.mjs')
+  const child = spawn(process.execPath,['-e',[
+    'console.error("lookup PRIVATE on 127.0.0.1")',
+    'console.error("tls handshake PRIVATE")',
+    'console.error("tls handshake PRIVATE")',
+    'console.log("Registered tunnel connection PRIVATE")',
+    'process.exitCode=19',
+  ].join(';')],{stdio:'pipe'})
+  const events = []
+  observe(child,event=>events.push(event),()=>1)
+  await once(child,'close')
+  assert.deepEqual(events.map(e=>e.stage).sort(),['dns-error','edge-connected','exit','starting','tls-error'])
+  assert.deepEqual(events.at(-1),{ms:0,stage:'exit',code:19,signal:null,connected:true})
+  assert.doesNotMatch(JSON.stringify(events),/PRIVATE|127\.0\.0\.1/)
+})
+
+async function guarded(teardown,verifyRemoved=()=>true) {
+  const { guard } = await import('./connector-receipt.mjs')
+  const { EventEmitter } = await import('node:events')
+  const { PassThrough } = await import('node:stream')
+  const child = Object.assign(new EventEmitter(),{stdout:new PassThrough(),stderr:new PassThrough()})
+  const events = [], timers = new Map()
+  let now = 0
+  const stop = guard(child,event=>events.push(event),teardown,{
+    clock:()=>now,verifyRemoved,
+    schedule:(fn,ms)=>{timers.set(ms,fn);return ms},
+    cancel:id=>timers.delete(id),
+  })
+  function fire(ms) {
+    assert.ok(timers.has(ms))
+    now+=ms
+    timers.get(ms)()
+  }
+  return {child,events,timers,stop,fire}
+}
+const tick = ()=>new Promise(resolve=>setImmediate(resolve))
+
+test('deadline, exit, error and operator races share one verified completion',async()=>{
+  for (const reason of ['deadline','connector-ended','connector-failed','operator-stop']) {
+    let removals = 0, checks = 0
+    const {child,events,timers,stop,fire} = await guarded(()=>removals++,()=>{checks++;return true})
+    if (reason==='deadline') fire(1620000)
+    if (reason==='connector-ended') child.emit('close',1,null)
+    if (reason==='connector-failed') child.emit('error',new Error('PRIVATE'))
+    const done = stop()
+    child.stdout.destroy()
+    assert.equal(stop(),done)
+    assert.equal((await done).removed,true)
+    assert.equal(removals,1)
+    assert.equal(checks,1)
+    assert.equal(timers.size,0)
+    assert.ok(events.some(e=>e.stage===reason))
+    assert.equal(events.filter(e=>e.stage==='removal-verified').length,1)
+    assert.doesNotMatch(JSON.stringify(events),/PRIVATE/)
+  }
+})
+
+test('rejected and throwing teardown never leak or certify absence',async()=>{
+  for (const remove of [async()=>{throw Error('PRIVATE')},()=>{throw Error('PRIVATE')}]) {
+    const {stop,events} = await guarded(remove,async()=>{throw Error('PRIVATE')})
+    assert.deepEqual(await stop(),{removed:false,teardown:'failed',check:'failed'})
+    assert.deepEqual(events.map(e=>e.stage),['starting','operator-stop','teardown-failed','removal-unverified'])
+    assert.doesNotMatch(JSON.stringify(events),/PRIVATE/)
+  }
+  for (const value of [false,undefined,1,'true']) {
+    const {stop} = await guarded(()=>true,()=>value)
+    assert.equal((await stop()).removed,false)
+  }
+})
+
+test('hung teardown and verification abort separately and late rejection stays handled',async()=>{
+  let rejectLate, removalSignal, checkSignal
+  const {stop,fire,timers,events} = await guarded(signal=>{
+    removalSignal = signal
+    return new Promise((_,reject)=>{rejectLate=reject})
+  },signal=>{checkSignal=signal;return new Promise(()=>{})})
+  const done = stop()
+  await tick()
+  assert.ok(timers.has(1620000))
+  fire(10000)
+  await tick()
+  assert.ok(removalSignal.aborted && timers.has(1620000))
+  fire(5000)
+  assert.deepEqual(await done,{removed:false,teardown:'timeout',check:'timeout'})
+  assert.ok(checkSignal.aborted)
+  rejectLate(Error('PRIVATE'))
+  await tick()
+  assert.equal(timers.size,0)
+  assert.equal(events.filter(e=>e.stage==='removal-unverified').length,1)
+  assert.doesNotMatch(JSON.stringify(events),/PRIVATE/)
+})
+
+test('loss of either private diagnostic pipe triggers shutdown without operator input',async()=>{
+  for (const name of ['stdout','stderr']) for (const how of ['error','end','close']) {
+    let count = 0
+    const {child,events,stop} = await guarded(()=>count++)
+    const stream = child[name]
+    if (how==='error') stream.emit('error',Error('PRIVATE'))
+    if (how==='end') stream.end()
+    if (how==='close') stream.destroy()
+    await tick()
+    assert.equal(count,1)
+    child.emit('close',1,null)
+    await stop()
+    assert.equal(count,1)
+    assert.ok(events.some(e=>e.stage==='diagnostics-lost'))
+    assert.doesNotMatch(JSON.stringify(events),/PRIVATE/)
+  }
+})
+
+test('independent absence check requires both exact IDs and two explicit absent results',async()=>{
+  const { containerCheck } = await import('./connector-receipt.mjs')
+  const a = 'a'.repeat(64), b = 'b'.repeat(64)
+  assert.throws(()=>containerCheck(a,a))
+  assert.throws(()=>containerCheck(a,'short'))
+  for (const error of [null,{code:125},{code:'ENOENT'},{code:1,killed:true},{code:1}]) {
+    const checked = []
+    const verify = containerCheck(a,b,(program,args,options,cb)=>{
+      assert.equal(program,'podman')
+      assert.deepEqual(args.slice(0,2),['container','exists'])
+      assert.equal(options.timeout,4000)
+      checked.push(args[2])
+      cb(args[2]===a ? {code:1} : error)
+    })
+    const {stop} = await guarded(()=>{},verify)
+    assert.equal((await stop()).removed,error?.code===1 && !error.killed)
+    assert.deepEqual(checked,[a,b])
+  }
+})

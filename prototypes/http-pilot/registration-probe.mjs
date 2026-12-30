@@ -6,6 +6,7 @@ import { pathToFileURL } from 'node:url'
 import { registrationWindow } from './registration.mjs'
 import { verifiedCallback } from './registration-profiles.mjs'
 
+const stableOrigin = 'https://tracker-dcr-lab.tanzer.systems'
 const callback = verifiedCallback('muse')
 const scope = 'training.logs:read'
 const routes = new Map([
@@ -33,7 +34,9 @@ function summary(body) {
   } catch { return {grants:'malformed'} }
 }
 
-export async function probe(receipt,clock=monotonic) {
+export async function probe(receipt,clock=monotonic,mode='quick') {
+  if (!['quick','stable'].includes(mode)) throw Error('Unknown probe mode')
+  const stable = mode==='stable'
   const start = clock()
   const deadline = start+1680
   let issuedAt
@@ -45,8 +48,8 @@ export async function probe(receipt,clock=monotonic) {
     receipt({ms:elapsed(),phase})
   }
   function pin(origin) {
-    if (issuer || !/^https:\/\/[a-z0-9-]{3,63}\.trycloudflare\.com$/.test(origin) ||
-        new URL(origin).origin!==origin) throw Error('Invalid origin')
+    const allowed = stable ? origin===stableOrigin : /^https:\/\/[a-z0-9-]{3,63}\.trycloudflare\.com$/.test(origin)
+    if (issuer || !allowed || new URL(origin).origin!==origin) throw Error('Invalid origin')
     issuer = origin
     mark('verification')
   }
@@ -145,7 +148,7 @@ export async function probe(receipt,clock=monotonic) {
   server.on('connect',(_,socket)=>socket.destroy())
   server.on('checkContinue',(_,res)=>res.writeHead(417,{connection:'close'}).end())
   server.on('clientError',(_,socket)=>socket.destroy())
-  await new Promise((resolve,reject)=>server.once('error',reject).listen(0,'127.0.0.1',resolve))
+  await new Promise((resolve,reject)=>server.once('error',reject).listen(stable ? 18931 : 0,'127.0.0.1',resolve))
   function close() {
     disarm()
     server.close()
@@ -155,7 +158,10 @@ export async function probe(receipt,clock=monotonic) {
 }
 
 if (process.argv[1] && import.meta.url===pathToFileURL(process.argv[1]).href) {
-  const app = await probe(event=>console.log(JSON.stringify(event)))
+  const args = process.argv.slice(2)
+  if (args.length && (args.length!==1 || args[0]!=='--stable')) process.exit(2)
+  const app = await probe(event=>console.log(JSON.stringify(event)),monotonic,args.length?'stable':'quick')
+  if (args.length) app.pin(stableOrigin)
   console.log('Loopback only',app.port)
   const input = createInterface({input:process.stdin,terminal:false})
   const stop = setTimeout(()=>input.close(),1680000)
