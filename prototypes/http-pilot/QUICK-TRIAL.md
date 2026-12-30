@@ -58,6 +58,7 @@ After pinning the origin, the operator can choose `arm-dcr muse` on private stdi
   "authorization_url": "ISSUER/authorize",
   "token_url": "ISSUER/oauth/token",
   "registration_url": "ISSUER/oauth/register",
+  "token_endpoint_auth_method": "none",
   "resource": "ISSUER/mcp",
   "scopes": "training.logs:read"
 }
