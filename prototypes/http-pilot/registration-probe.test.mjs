@@ -170,3 +170,82 @@ test('private stdin lifecycle terminates listener and emits no input values', {t
   assert.equal(errors,'')
   await assert.rejects(check(),{code:'ECONNREFUSED'})
 })
+
+test('stable mode isolates one fixed HTTPS origin and loopback port',async t=>{
+  const stable = 'tracker-dcr-lab.tanzer.systems'
+  const origin = 'https://'+stable
+  const app = await probe(()=>{},()=>0,'stable')
+  t.after(()=>app.close())
+  assert.equal(app.port,18931)
+  for (const other of [issuer,origin+'/',origin+':443',origin+'.invalid','https://tanzer.systems',
+    'http://'+stable,origin+'?x','https://evil@'+stable]) assert.throws(()=>app.pin(other))
+  app.pin(origin)
+  assert.throws(()=>app.pin(origin))
+  const quick = await fixture(t)
+  assert.throws(()=>quick.app.pin(origin))
+  function get(hostname,path=metadata) {
+    return new Promise((resolve,reject)=>{
+      const req = request({host:'127.0.0.1',port:app.port,path,
+        headers:{host:hostname,'x-forwarded-proto':'https'}},res=>{
+        let body = ''
+        res.on('data',chunk=>{body+=chunk})
+        res.on('end',()=>resolve({status:res.statusCode,body}))
+      })
+      req.on('error',reject)
+      req.end()
+    })
+  }
+  assert.equal((await get(host)).status,403)
+  const before = JSON.parse((await get(stable)).body)
+  assert.equal(before.issuer,origin)
+  assert.equal(before.registration_endpoint,undefined)
+  app.arm()
+  app.invoke()
+  assert.equal(JSON.parse((await get(stable)).body).registration_endpoint,origin+endpoint)
+  assert.equal((await get(stable,'/authorize')).status,403)
+  assert.equal((await get(stable,'/oauth/token')).status,403)
+  assert.equal((await get(stable,'/data')).status,404)
+  app.disarm()
+  assert.equal((await get(stable)).status,410)
+})
+
+test('connector receipt retains only fixed stages, relative times and process outcome',async()=>{
+  const { observe } = await import('./connector-receipt.mjs')
+  const child = spawn(process.execPath,['-e',[
+    'console.error("lookup PRIVATE on 127.0.0.1")',
+    'console.error("tls handshake PRIVATE")',
+    'console.error("tls handshake PRIVATE")',
+    'console.log("Registered tunnel connection PRIVATE")',
+    'process.exitCode=19',
+  ].join(';')],{stdio:'pipe'})
+  const events = []
+  observe(child,event=>events.push(event),()=>1)
+  await once(child,'close')
+  assert.deepEqual(events.map(e=>e.stage).sort(),['dns-error','edge-connected','exit','starting','tls-error'])
+  assert.deepEqual(events.at(-1),{ms:0,stage:'exit',code:19,signal:null,connected:true})
+  assert.doesNotMatch(JSON.stringify(events),/PRIVATE|127\.0\.0\.1/)
+})
+
+test('external guard tears down once on deadline, exit, error or operator stop',async()=>{
+  const { guard } = await import('./connector-receipt.mjs')
+  const { EventEmitter } = await import('node:events')
+  const { PassThrough } = await import('node:stream')
+  for (const reason of ['deadline','connector-ended','connector-failed','operator-stop']) {
+    const child = Object.assign(new EventEmitter(),{stdout:new PassThrough(),stderr:new PassThrough()})
+    const events = []
+    let timeout,now=0,removed=0
+    const stop = guard(child,e=>events.push(e),()=>removed++,{
+      clock:()=>now,schedule:(fn,ms)=>{assert.equal(ms,1620000);timeout=fn},cancel:()=>{},
+    })
+    if (reason==='deadline') {now=1620000;timeout()}
+    if (reason==='connector-ended') child.emit('close',1,null)
+    if (reason==='connector-failed') child.emit('error',new Error('PRIVATE'))
+    stop()
+    timeout()
+    assert.equal(removed,1)
+    assert.deepEqual(events[1],{stage:reason,ms:now})
+    assert.doesNotMatch(JSON.stringify(events),/PRIVATE/)
+    child.stdout.end()
+    child.stderr.end()
+  }
+})
