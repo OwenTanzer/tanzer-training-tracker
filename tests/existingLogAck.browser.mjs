@@ -49,7 +49,8 @@ try {
   const origin = 'http://127.0.0.1:' + vite.httpServer.address().port;
   browser = await webkit.launch({ headless: true });
 
-  for (const mode of ['away', 'failure', 'delayed', 'lost', 'rejected', 'newer', 'durable']) {
+  for (const mode of ['lost-newer', 'away', 'failure', 'delayed', 'lost', 'rejected', 'newer', 'durable']) {
+    const newer = mode === 'newer' || mode === 'lost-newer';
     const context = await browser.newContext({
       isMobile: true,
       hasTouch: true,
@@ -102,7 +103,7 @@ try {
         assert.equal(data.expectedUpdatedAt, String(writes + 1));
         Object.assign(remote, data.blob);
         body = { updatedAt: String(++writes + 1) };
-        if (mode === 'lost' && attempts === 1) return route.abort();
+        if ((mode === 'lost' || mode === 'lost-newer') && attempts === 1) return route.abort();
       } else body = { blob: remote, updatedAt: String(writes + 1), sharedReports: [] };
       await route.fulfill({ json: body });
     });
@@ -132,7 +133,7 @@ try {
     await page.getByText(/Saving this edit to the server/).waitFor();
     await requested;
     assert.equal(remote.reports[0].notes, 'Original sentence.');
-    if (mode === 'newer') await field.fill('Newer notes');
+    if (newer) await field.fill('Newer notes');
     if (mode === 'away') {
       await page.getByRole('link', { name: /Folders/ }).first().tap();
       await page.waitForURL('**/folders');
@@ -169,6 +170,17 @@ try {
       }
       await form.getByRole('button', { name: 'Check save', exact: true }).tap();
     }
+    if (mode === 'lost-newer') {
+      await form.getByRole('alert').filter({ hasText: /Server save unconfirmed/ }).waitFor();
+      assert.equal(writes, 1);
+      assert.equal(remote.reports[0].notes, 'Original sentence. Appended a sentence.');
+      assert.equal(remote.reports[0].id, 'old');
+      assert.equal(remote.reports[0].createdDate, stamp);
+      assert.equal(await field.inputValue(), 'Newer notes');
+      await save.tap();
+      await page.getByTitle('Edit log').first().or(page.getByText('Your changes need attention', {exact: true})).waitFor();
+      assert.equal(await page.getByText('Your changes need attention', {exact: true}).count(), 0);
+    }
     if (mode === 'newer') {
       await form.getByText(/Save again for your newer changes/).waitFor();
       assert.equal(await field.inputValue(), 'Newer notes');
@@ -179,9 +191,9 @@ try {
     assert.equal(remote.reports.length, 1);
     assert.equal(remote.reports[0].id, 'old');
     assert.equal(remote.reports[0].createdDate, stamp);
-    assert.equal(writes, mode === 'newer' ? 2 : 1);
-    assert.equal(attempts, ['newer', 'failure'].includes(mode) ? 2 : 1);
-    const text = mode === 'newer' ? 'Newer notes' : 'Original sentence. Appended a sentence.';
+    assert.equal(writes, newer ? 2 : 1);
+    assert.equal(attempts, newer || mode === 'failure' ? 2 : 1);
+    const text = newer ? 'Newer notes' : 'Original sentence. Appended a sentence.';
     assert.equal(remote.reports[0].notes, text);
     await page.reload();
     await page.getByText(text, { exact: true }).waitFor();

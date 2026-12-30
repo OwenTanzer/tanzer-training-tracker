@@ -158,8 +158,17 @@ function EditReportForm({
     if (waiting) return;
     setError(null);
     // A lost PUT reply must not manufacture a second edit timestamp.
-    if (draft.submitted && !draft.newer) {
-      return checkSave();
+    if (draft.submitted && !draft.newer) return checkSave();
+    if (draft.submitted && !confirmed) {
+      // Keep the newer text in the editor while reconciling the exact
+      // previous snapshot. Only then can we edit against its revision.
+      const owner = getStoreIdentity();
+      const form = e.currentTarget;
+      await checkSave();
+      const key = JSON.stringify([report.dogId, report.id]);
+      if (!form.isConnected || !owner.instructorId || getStoreIdentity().generation !== owner.generation ||
+          reportDraftCache.get(owner.instructorId)?.[key] !== draft ||
+          getSyncState().conflicts.length || !isReportServerConfirmed(draft.submitted)) return;
     }
     const validSkillIds = filterValidPhaseItemIds(skillIds, skills);
     const validMilestoneIds = filterValidPhaseItemIds(milestoneIds, milestones);
