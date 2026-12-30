@@ -49,7 +49,7 @@ try {
   const origin = 'http://127.0.0.1:' + vite.httpServer.address().port;
   browser = await webkit.launch({ headless: true });
 
-  for (const mode of ['failure', 'delayed', 'lost', 'rejected', 'newer', 'durable']) {
+  for (const mode of ['away', 'failure', 'delayed', 'lost', 'rejected', 'newer', 'durable']) {
     const context = await browser.newContext({
       isMobile: true,
       hasTouch: true,
@@ -65,7 +65,7 @@ try {
         updatedDate: stamp,
         sessionDate: '2026-07-01',
         phase: 'Phase 4',
-        notes: 'Before',
+        notes: 'Original sentence.',
         picture: null,
         visibility: 'shared',
         redFlag: false,
@@ -122,37 +122,45 @@ try {
     const page = await context.newPage();
     page.setDefaultTimeout(25000);
     await page.goto(origin + '/dog/dog-1');
-    if (mode === 'rejected') await page.getByPlaceholder('Search notes...').fill('Before');
+    if (mode === 'rejected') await page.getByPlaceholder('Search notes...').fill('Original sentence.');
     await page.getByTitle('Edit log').first().tap();
     const form = page.locator('form').filter({ has: page.locator('textarea') });
     const field = form.locator('textarea');
     const save = form.getByRole('button', { name: 'Save', exact: true });
-    await field.fill('Edited synthetic text');
+    await field.fill('Original sentence. Appended a sentence.');
     await save.tap();
     await page.getByText(/Saving this edit to the server/).waitFor();
     await requested;
-    assert.equal(remote.reports[0].notes, 'Before');
+    assert.equal(remote.reports[0].notes, 'Original sentence.');
     if (mode === 'newer') await field.fill('Newer notes');
+    if (mode === 'away') {
+      await page.getByRole('link', { name: /Folders/ }).first().tap();
+      await page.waitForURL('**/folders');
+    }
     release();
+    if (mode === 'away') {
+      await page.getByRole('status').filter({ hasText: /Current changes saved to server/ }).waitFor();
+      await page.goBack();
+    }
     if (['failure', 'lost', 'rejected', 'durable'].includes(mode)) {
       await form
         .getByRole('alert')
         .filter({ hasText: /Server save unconfirmed/ })
         .waitFor();
-      assert.equal(await field.inputValue(), 'Edited synthetic text');
+      assert.equal(await field.inputValue(), 'Original sentence. Appended a sentence.');
       assert.equal(
         await field.evaluate((e) => {
           e.select();
           return e.value.slice(e.selectionStart, e.selectionEnd);
         }),
-        'Edited synthetic text',
+        'Original sentence. Appended a sentence.',
       );
       assert.equal(
         await page.evaluate(() => !dispatchEvent(new Event('beforeunload', { cancelable: true }))),
         true,
       );
       if (mode === 'rejected' || mode === 'durable') {
-        assert.equal(remote.reports[0].notes, 'Before');
+        assert.equal(remote.reports[0].notes, 'Original sentence.');
         assert.equal(writes, 0);
         assert.equal(await form.getByText(/No device copy/).count(), mode === 'durable' ? 0 : 1);
         console.log('PASS', mode, '422 retains original server and editable notes');
@@ -167,12 +175,13 @@ try {
       await save.tap();
     }
     await page.getByTitle('Edit log').first().waitFor();
+    await page.getByText(/Unsaved draft available/).waitFor({ state: 'hidden' });
     assert.equal(remote.reports.length, 1);
     assert.equal(remote.reports[0].id, 'old');
     assert.equal(remote.reports[0].createdDate, stamp);
     assert.equal(writes, mode === 'newer' ? 2 : 1);
     assert.equal(attempts, ['newer', 'failure'].includes(mode) ? 2 : 1);
-    const text = mode === 'newer' ? 'Newer notes' : 'Edited synthetic text';
+    const text = mode === 'newer' ? 'Newer notes' : 'Original sentence. Appended a sentence.';
     assert.equal(remote.reports[0].notes, text);
     await page.reload();
     await page.getByText(text, { exact: true }).waitFor();

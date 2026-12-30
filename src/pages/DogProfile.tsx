@@ -43,6 +43,8 @@ import {
   updateDog,
   updateReport,
   getSyncState,
+  getStoreIdentity,
+  isReportServerConfirmed,
   useReportServerConfirmed,
   useDeviceWriteFailed,
   waitForReportSync,
@@ -113,7 +115,6 @@ function EditReportForm({
   draft,
   onDraftChange,
   onCancel,
-  onSaved,
 }: {
   report: TrainingReport;
   currentPhase: Phase;
@@ -122,7 +123,6 @@ function EditReportForm({
   draft: ReportEditDraft;
   onDraftChange: (draft: ReportEditDraft) => void;
   onCancel: () => void;
-  onSaved: () => void;
 }) {
   const skills = useChecklistItems();
   const milestones = useMilestoneTemplates();
@@ -132,12 +132,6 @@ function EditReportForm({
   const [waiting, setWaiting] = useState(false);
   const confirmed = useReportServerConfirmed(draft.submitted ?? null);
   const deviceFailed = useDeviceWriteFailed();
-  // The draft lives in the account-scoped tab cache. Only finish the editor
-  // for this exact submission, including a later background acknowledgement.
-  useEffect(() => {
-    if (confirmed && !draft.newer) onSaved();
-  }, [confirmed, draft.newer, onSaved]);
-
   function changeDraft(change: Partial<ReportEditDraft>) {
     onDraftChange({ ...draft, ...change, dirty: true, newer: !!draft.submitted });
   }
@@ -525,14 +519,28 @@ export function DogProfile() {
     ownerId: draftOwnerId,
     drafts: reportDraftCache.get(draftOwnerId) ?? {},
   }));
-  const reportDrafts = ownedDrafts.ownerId === draftOwnerId
-    ? ownedDrafts.drafts : (reportDraftCache.get(draftOwnerId) ?? {});
+  const reportDrafts = useMemo(() => ownedDrafts.ownerId === draftOwnerId
+    ? ownedDrafts.drafts : (reportDraftCache.get(draftOwnerId) ?? {}), [ownedDrafts, draftOwnerId]);
   function setReportDrafts(update: (previous: Record<string, ReportEditDraft>) => Record<string, ReportEditDraft>) {
     // Update the cache synchronously before a route change can unmount this page.
     const drafts = update(reportDraftCache.get(draftOwnerId) ?? reportDrafts);
     if (draftOwnerId) reportDraftCache.set(draftOwnerId, drafts);
     setOwnedDrafts({ ownerId: draftOwnerId, drafts });
   }
+  // A reply can arrive after leaving the editor. Recheck on return, and
+  // never remove a newer draft or let a late reply close a different editor.
+  useEffect(() => {
+    if (!draftOwnerId || getStoreIdentity().instructorId !== draftOwnerId || reportDraftCache.get(draftOwnerId) !== reportDrafts) return;
+    const saved = Object.entries(reportDrafts).filter(([, draft]) =>
+      draft.submitted && !draft.newer && isReportServerConfirmed(draft.submitted));
+    if (!saved.length) return;
+    const remaining = { ...reportDrafts };
+    for (const [key] of saved) delete remaining[key];
+    reportDraftCache.set(draftOwnerId, remaining);
+    setOwnedDrafts({ ownerId: draftOwnerId, drafts: remaining });
+    setEditingReport(active => active && active.ownerId === draftOwnerId &&
+      saved.some(([key]) => key === JSON.stringify([active.dogId, active.id])) ? null : active);
+  }, [allReports, draftOwnerId, reportDrafts]);
   useEffect(() => setEditingReport(null), [dogId, draftOwnerId]);
   const [transferring, setTransferring] = useState(false);
   const [transferName, setTransferName] = useState('');
@@ -624,7 +632,6 @@ export function DogProfile() {
             draft={reportDrafts[draftKey]}
             onDraftChange={(draft) => setReportDrafts((previous) => ({ ...previous, [draftKey]: draft }))}
             onCancel={() => clearReportDraft(r)}
-            onSaved={() => clearReportDraft(r)}
           />
         </li>
       );
