@@ -116,6 +116,30 @@ export type DeferredPreview =
   | { kind: 'conflict'; conflict: Conflict }
   | { kind: 'changes'; changes: Conflict[] };
 
+// A later server edit (for example retirement) can change the whole dog
+// without undoing any earlier field. Only relax the read-only preview for
+// one profile-only branch. Never use this to merge or discard a snapshot.
+function confirmedProfileEdit(current: Document, branch: NonNullable<Envelope['deferred']>[number]): boolean {
+  const { dogs: before, ...base } = branch.base;
+  const { dogs: after, ...local } = branch.local;
+  const server = current.dogs;
+  if (!records(before) || !records(after) || !records(server) ||
+      !equal(base, local) || before.length !== after.length) return false;
+  const canonical = (v: unknown): v is string => typeof v === 'string' &&
+    Number.isFinite(Date.parse(v)) && new Date(v).toISOString() === v;
+  return after.every((dog, i) => {
+    const original = before[i];
+    if (equal(original, dog)) return true;
+    const live = server.find(row => row.id === dog.id);
+    if (!live || original.id !== dog.id || !dog.id) return false;
+    const fields = Object.keys(dog).filter(k => k !== 'updatedDate' && !equal(original[k], dog[k]));
+    return Object.keys(original).every(k => Object.hasOwn(dog, k)) &&
+      fields.length > 0 && fields.every(k => Object.hasOwn(live, k) && equal(dog[k], live[k])) &&
+      (equal(original.updatedDate, dog.updatedDate) || equal(live.updatedDate, dog.updatedDate) ||
+        (canonical(dog.updatedDate) && canonical(live.updatedDate) && live.updatedDate > dog.updatedDate));
+  });
+}
+
 // Simulate the same ordered recovery without consuming branches, writing
 // storage, or promoting old edits into the automatic upload queue.
 function previewDeferred(current: Document, branches: NonNullable<Envelope['deferred']>): DeferredPreview {
@@ -185,13 +209,16 @@ export class SyncEngine {
   envelope(): Envelope { return { base: this.base, local: this.local, revision: this.revision, batchId: this.batchId,
     ...(this.recoveries.length ? { recoveries: copy(this.recoveries) } : {}),
     ...(this.deferred.length ? { deferred: copy(this.deferred) } : {}) }; }
-  private previewCache?: { local: Document; branches: NonNullable<Envelope['deferred']>; preview: DeferredPreview };
+  private previewCache?: { confirmed: Snapshot; local: Document; branches: NonNullable<Envelope['deferred']>; preview: DeferredPreview };
   deferredPreview(): DeferredPreview | null {
     if (!this.deferred.length) return null;
     const cached = this.previewCache;
-    if (cached && cached.local === this.local && cached.branches === this.deferred) return cached.preview;
-    const preview = previewDeferred(this.local, this.deferred);
-    this.previewCache = { local: this.local, branches: this.deferred, preview };
+    if (cached && cached.confirmed === this.lastConfirmed && cached.local === this.local && cached.branches === this.deferred) return cached.preview;
+    let preview = previewDeferred(this.local, this.deferred);
+    if (preview.kind === 'conflict' && preview.conflict.collection === 'dogs' &&
+        this.deferred.length === 1 && this.liveDocumentConfirmed() &&
+        confirmedProfileEdit(this.local, this.deferred[0])) preview = { kind: 'matched' };
+    this.previewCache = { confirmed: this.lastConfirmed, local: this.local, branches: this.deferred, preview };
     return preview;
   }
   deferredCount(): number { return this.deferred.length; }

@@ -428,3 +428,39 @@ test('profile warnings compare only their own fields while checklist progress ch
     assert.equal(e.confirmedFields('dogs', 'fixture', { retirements: [{ retiredAt: 'today' }] }), false);
   } finally { h.stop(); }
 });
+
+test('only a live match of every earlier dog edit suppresses stale review, without consuming the branch', async () => {
+  const dog = { id: 'd', name: 'Original', graduationProgress: 32, updatedDate: '2026-01-01T00:00:00.000Z' };
+  const earlier = { ...dog, graduationProgress: 33, updatedDate: '2026-01-02T00:00:00.000Z' };
+  const newer = { ...earlier, retirements: [{ retiredAt: '2026-02-01' }], updatedDate: '2026-02-01T00:00:00.000Z' };
+  const current = { dogs: [newer], reports: [] };
+  const branch = { base: { dogs: [dog], reports: [] }, local: { dogs: [earlier], reports: [] } };
+  const h = harness(current);
+  try {
+    h.setQuota(true);
+    const create = (deferred: Envelope['deferred']) => h.create({ base: current, local: current, revision: 'r0', batchId: 'old', deferred });
+    const e = create([branch]);
+    assert.equal(e.deferredPreview()?.kind, 'conflict');
+    await e.flush();
+    assert.equal(e.status, 'storage-error');
+    assert.equal(e.deferredPreview()?.kind, 'matched');
+    assert.equal(await e.resumeRecovery(), false);
+    assert.deepEqual(e.envelope().deferred, [branch]);
+    for (const branches of [
+      [branch, branch],
+      [{ ...branch, local: { ...branch.local, reports: [{ id: 'unsaved' }] } }],
+      [{ ...branch, local: { ...branch.local, dogs: [{ ...earlier, name: 'Unsaved' }] } }],
+      [{ ...branch, local: { ...branch.local, dogs: [{ ...earlier, updatedDate: '2026-04-01T00:00:00.000Z' }] } }],
+      [{ ...branch, local: { ...branch.local, dogs: [] } }],
+    ]) {
+      const other = create(branches);
+      await other.flush();
+      assert.equal(other.deferredPreview()?.kind, 'conflict');
+      assert.deepEqual(other.envelope().deferred, branches);
+    }
+    h.external({ dogs: [{ ...newer, graduationProgress: 34 }], reports: [] });
+    await e.flush();
+    assert.equal(e.deferredPreview()?.kind, 'conflict');
+    assert.equal(h.writes(), 0);
+  } finally { h.stop(); }
+});
