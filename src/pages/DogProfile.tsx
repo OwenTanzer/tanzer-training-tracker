@@ -42,6 +42,12 @@ import {
   transferDogToInstructor,
   updateDog,
   updateReport,
+  getSyncState,
+  getStoreIdentity,
+  isReportServerConfirmed,
+  useReportServerConfirmed,
+  useDeviceWriteFailed,
+  waitForReportSync,
   useChecklistItems,
   useDistractionTemplates,
   useDog,
@@ -79,6 +85,8 @@ type ReportEditDraft = {
   milestoneIds: string[];
   distractionSeverities: Record<string, DistractionSeverity | ''>;
   dirty: boolean;
+  submitted?: TrainingReport;
+  newer?: boolean;
 };
 
 // Keep unsaved drafts across DogProfile route unmounts in this tab. The owner
@@ -107,7 +115,6 @@ function EditReportForm({
   draft,
   onDraftChange,
   onCancel,
-  onSaved,
 }: {
   report: TrainingReport;
   currentPhase: Phase;
@@ -116,15 +123,17 @@ function EditReportForm({
   draft: ReportEditDraft;
   onDraftChange: (draft: ReportEditDraft) => void;
   onCancel: () => void;
-  onSaved: () => void;
 }) {
   const skills = useChecklistItems();
   const milestones = useMilestoneTemplates();
   const { redFlag, locationId, notes, sessionDate, skillIds, milestoneIds, distractionSeverities } = draft;
   const [error, setError] = useState<string | null>(null);
 
+  const [waiting, setWaiting] = useState(false);
+  const confirmed = useReportServerConfirmed(draft.submitted ?? null);
+  const deviceFailed = useDeviceWriteFailed();
   function changeDraft(change: Partial<ReportEditDraft>) {
-    onDraftChange({ ...draft, ...change, dirty: true });
+    onDraftChange({ ...draft, ...change, dirty: true, newer: !!draft.submitted });
   }
 
   function toggleSkill(id: string) {
@@ -139,8 +148,28 @@ function EditReportForm({
     changeDraft({ distractionSeverities: { ...distractionSeverities, [distractionId]: severity } });
   }
 
-  function handleSubmit(e: React.FormEvent) {
+  async function checkSave() {
+    setWaiting(true);
+    try { await waitForReportSync(); } finally { setWaiting(false); }
+  }
+
+  async function handleSubmit(e: React.FormEvent) {
     e.preventDefault();
+    if (waiting) return;
+    setError(null);
+    // A lost PUT reply must not manufacture a second edit timestamp.
+    if (draft.submitted && !draft.newer) return checkSave();
+    if (draft.submitted && !confirmed) {
+      // Keep the newer text in the editor while reconciling the exact
+      // previous snapshot. Only then can we edit against its revision.
+      const owner = getStoreIdentity();
+      const form = e.currentTarget;
+      await checkSave();
+      const key = JSON.stringify([report.dogId, report.id]);
+      if (!form.isConnected || !owner.instructorId || getStoreIdentity().generation !== owner.generation ||
+          reportDraftCache.get(owner.instructorId)?.[key] !== draft ||
+          getSyncState().conflicts.length || !isReportServerConfirmed(draft.submitted)) return;
+    }
     const validSkillIds = filterValidPhaseItemIds(skillIds, skills);
     const validMilestoneIds = filterValidPhaseItemIds(milestoneIds, milestones);
     const distractions = Object.entries(distractionSeverities)
@@ -150,7 +179,7 @@ function EditReportForm({
       setError('Training logs cannot be dated in the future.');
       return;
     }
-    const persisted = updateReport(report.id, {
+    updateReport(report.id, {
       phase: report.phase,
       redFlag,
       locationId: locationId || null,
@@ -161,13 +190,13 @@ function EditReportForm({
       distractions,
       sessionDate,
     });
-    if (!persisted) {
-      setError(
-        "Could not confirm a device copy of this log edit. Check sync status before leaving.",
-      );
+    const staged = getSyncState().blob.reports.find(r => r.id === report.id && r.dogId === report.dogId);
+    if (!staged) {
+      setError('This log is no longer available. Copy your edits before leaving.');
       return;
     }
-    onSaved();
+    onDraftChange({ ...draft, dirty: true, submitted: structuredClone(staged), newer: false });
+    await checkSave();
   }
 
   return (
@@ -251,13 +280,18 @@ function EditReportForm({
         rows={4}
         className="w-full rounded-md border border-gray-300 dark:border-gray-600 bg-transparent px-2 py-1"
       />
-      {error && <p className="text-xs text-red-500">{error}</p>}
+      {error && <p role="alert" className="text-xs text-red-500">{error}</p>}
+      {draft.submitted && !confirmed && (waiting
+        ? <p role="status">Saving this edit to the server. Keep this page open.</p>
+        : <p role="alert">Server save unconfirmed. {deviceFailed && 'No device copy was confirmed. '}Keep this page open and copy your notes somewhere private before leaving. Check save retries the same log.</p>)}
+      {confirmed && draft.newer && <p role="status">The submitted edit was saved. Save again for your newer changes.</p>}
       <div className="flex gap-2">
         <button
           type="submit"
+          disabled={waiting}
           className="rounded-md bg-sky-500 px-3 py-1 font-medium text-white hover:bg-sky-600"
         >
-          Save
+          {waiting ? 'Saving…' : draft.submitted && !draft.newer ? 'Check save' : 'Save'}
         </button>
         <button
           type="button"
@@ -494,14 +528,28 @@ export function DogProfile() {
     ownerId: draftOwnerId,
     drafts: reportDraftCache.get(draftOwnerId) ?? {},
   }));
-  const reportDrafts = ownedDrafts.ownerId === draftOwnerId
-    ? ownedDrafts.drafts : (reportDraftCache.get(draftOwnerId) ?? {});
+  const reportDrafts = useMemo(() => ownedDrafts.ownerId === draftOwnerId
+    ? ownedDrafts.drafts : (reportDraftCache.get(draftOwnerId) ?? {}), [ownedDrafts, draftOwnerId]);
   function setReportDrafts(update: (previous: Record<string, ReportEditDraft>) => Record<string, ReportEditDraft>) {
     // Update the cache synchronously before a route change can unmount this page.
     const drafts = update(reportDraftCache.get(draftOwnerId) ?? reportDrafts);
     if (draftOwnerId) reportDraftCache.set(draftOwnerId, drafts);
     setOwnedDrafts({ ownerId: draftOwnerId, drafts });
   }
+  // A reply can arrive after leaving the editor. Recheck on return, and
+  // never remove a newer draft or let a late reply close a different editor.
+  useEffect(() => {
+    if (!draftOwnerId || getStoreIdentity().instructorId !== draftOwnerId || reportDraftCache.get(draftOwnerId) !== reportDrafts) return;
+    const saved = Object.entries(reportDrafts).filter(([, draft]) =>
+      draft.submitted && !draft.newer && isReportServerConfirmed(draft.submitted));
+    if (!saved.length) return;
+    const remaining = { ...reportDrafts };
+    for (const [key] of saved) delete remaining[key];
+    reportDraftCache.set(draftOwnerId, remaining);
+    setOwnedDrafts({ ownerId: draftOwnerId, drafts: remaining });
+    setEditingReport(active => active && active.ownerId === draftOwnerId &&
+      saved.some(([key]) => key === JSON.stringify([active.dogId, active.id])) ? null : active);
+  }, [allReports, draftOwnerId, reportDrafts]);
   useEffect(() => setEditingReport(null), [dogId, draftOwnerId]);
   const [transferring, setTransferring] = useState(false);
   const [transferName, setTransferName] = useState('');
@@ -513,13 +561,17 @@ export function DogProfile() {
 
   const reports = useMemo(() => {
     return allReports.filter((r) => {
+      // An optimistic edit can stop matching the active search or flag filter.
+      // Keep the editor and its save status visible until it actually closes.
+      if (editingReport?.surface === 'history' && editingReport.ownerId === draftOwnerId &&
+          editingReport.dogId === r.dogId && editingReport.id === r.id) return true;
       if (phaseFilter !== 'all' && r.phase !== phaseFilter) return false;
       if (redFlagOnly && !r.redFlag) return false;
       if (search && !r.notes.toLowerCase().includes(search.toLowerCase()))
         return false;
       return true;
     });
-  }, [allReports, phaseFilter, redFlagOnly, search]);
+  }, [allReports, phaseFilter, redFlagOnly, search, editingReport, draftOwnerId]);
 
   const visibleChecklist = useMemo(() => {
     if (!hideCompletedSkills) return checklist;
@@ -589,7 +641,6 @@ export function DogProfile() {
             draft={reportDrafts[draftKey]}
             onDraftChange={(draft) => setReportDrafts((previous) => ({ ...previous, [draftKey]: draft }))}
             onCancel={() => clearReportDraft(r)}
-            onSaved={() => clearReportDraft(r)}
           />
         </li>
       );
