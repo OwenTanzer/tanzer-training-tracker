@@ -49,7 +49,7 @@ podman exec -it fictional-once /cloudflared tunnel --no-autoupdate \
 
 ## Optional restricted registration
 
-For offline review use `bash check-loopback.sh --registration-only`. This exercises the gateway and real local provider without a tunnel, approval or token exchange. A live trial requires separate authorization. Discovery and static activation have no registration endpoint.
+For offline review use `bash check-loopback.sh --registration-only`. This exercises the gateway and real local provider without a tunnel, approval or token exchange. Run `bash check-loopback.sh` for the additional fictional token and read tests with networking disabled. A live trial requires separate authorization. Discovery and static activation have no registration endpoint.
 
 After pinning the origin, the operator can choose `arm-dcr muse` on private stdin instead of `activate EXACT_CALLBACK`. Only registration-profiles.mjs knows the verified callback. There is no remote arming or rearming path. The same pinned issuer advertises its registration_endpoint only while available. Use the following setup values with the pinned origin substituted for ISSUER. The helper takes space-delimited scopes. The hosted form and actual helper request body remain unverified.
 
@@ -70,13 +70,15 @@ Expected registration POST with Content-Type application/json
 {
   "redirect_uris": ["https://agent.meta.ai/api/hatch/oauth/callback"],
   "token_endpoint_auth_method": "none",
-  "grant_types": ["authorization_code", "refresh_token"],
+  "grant_types": ["authorization_code"],
   "response_types": ["code"],
   "scope": "training.logs:read"
 }
 ```
 
-Both grant types must be explicit to match the provider's fixed public client policy. Optional response_types and scope default to the values shown. Optional resource must match the full MCP URL. A client_name of up to 80 characters is ignored. Other metadata is rejected. Never send cookies or credentials.
+Omitting grant_types defaults to authorization_code alone under RFC 7591. Only an explicit request for both authorization_code and refresh_token enables refresh. The first valid registration fixes that choice for the process. Conflicting retries fail even if concurrent. The provider normally allows refresh for any code client, so its token callback checks stored client grants and sets the refresh lifetime to zero for code-only issuance. Access tokens last five minutes. Refresh remains bounded by the existing 15-minute grant and process deadline.
+
+Optional response_types and scope default to the values shown. Optional resource must match the full MCP URL. A client_name of up to 80 characters is ignored. Other metadata is rejected. Never send cookies or credentials.
 
 The first valid request creates one ephemeral public client. Equivalent concurrent requests and retries return the same 201 metadata and public ID. Anyone can obtain this ID or exhaust the window. It conveys no access. Confirm the participant independently before any separately authorized pairing. Authorization still requires exact client, callback, resource, scope, state, S256 challenge, operator approval and browser consent.
 

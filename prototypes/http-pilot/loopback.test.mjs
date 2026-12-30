@@ -6,10 +6,13 @@ import { Client } from '@modelcontextprotocol/sdk/client/index.js'
 import { StreamableHTTPClientTransport } from '@modelcontextprotocol/sdk/client/streamableHttp.js'
 import { listen } from './loopback.mjs'
 
-test('pinned local origin, operator pairing, JSON-only MCP and shutdown', async t=>{
+for (const mode of ['static','omitted','code','refresh'])
+test(mode+' client, operator pairing, grant enforcement, JSON-only MCP and shutdown', async t=>{
   let now = Math.floor(Date.now()/1000)
   const issuer = 'https://fictional-local.trycloudflare.com'
-  const callback = 'https://client.invalid/return'
+  const dynamic = mode!=='static'
+  const refresh = mode==='static' || mode==='refresh'
+  const callback = dynamic ? 'https://agent.meta.ai/api/hatch/oauth/callback' : 'https://client.invalid/return'
   const resource = issuer+'/mcp'
   const trial = await listen(()=>now)
   t.after(()=>trial.close())
@@ -47,10 +50,20 @@ test('pinned local origin, operator pairing, JSON-only MCP and shutdown', async 
   assert.equal((await local(before.token_endpoint,{method:'POST'})).status,403)
   await assert.rejects(trial.approve('12345678'))
   await assert.rejects(trial.activate('https://client.invalid/*'))
-  const client = await trial.activate(callback)
+  let client
+  if (dynamic) {
+    await trial.arm('muse')
+    const grant_types = mode==='omitted' ? undefined :
+      refresh ? ['refresh_token','authorization_code'] : ['authorization_code']
+    const registered = await local('/oauth/register',{method:'POST',headers:{'content-type':'application/json'},
+      body:JSON.stringify({redirect_uris:[callback],token_endpoint_auth_method:'none',grant_types})})
+    assert.equal(registered.status,201)
+    client = (await registered.json()).client_id
+  } else client = await trial.activate(callback)
   await assert.rejects(trial.activate(callback))
+  if (!dynamic) assert.equal((await local('/oauth/register')).status,404)
   for (const path of ['/register','/issue','/revoke','/operator','/private','/cdn-cgi/handler/scheduled',
-    '/authorize/../mcp','//other.invalid/','/mcp?url=anything','/oauth/register','/'])
+    '/authorize/../mcp','//other.invalid/','/mcp?url=anything','/'])
     assert.equal((await local(path)).status,404)
   for (const headers of [{host:'other.invalid'},{'x-forwarded-proto':'http'},{origin:'https://evil.invalid'}])
     assert.equal((await local(resource,{headers})).status,403)
@@ -67,7 +80,7 @@ test('pinned local origin, operator pairing, JSON-only MCP and shutdown', async 
   for (const key of ['issuer','authorization_endpoint','token_endpoint'])
     assert.equal(as[key],before[key])
   assert.equal(as.issuer,issuer)
-  assert.equal(as.registration_endpoint,undefined)
+  assert.equal(as.registration_endpoint,dynamic ? issuer+'/oauth/register' : undefined)
   const verifier = randomBytes(32).toString('base64url')
   const challenge = createHash('sha256').update(verifier).digest('base64url')
   const state = crypto.randomUUID()
@@ -94,7 +107,21 @@ test('pinned local origin, operator pairing, JSON-only MCP and shutdown', async 
   const token = await post(as.token_endpoint,new URLSearchParams({code:redirect.searchParams.get('code'),
     grant_type:'authorization_code',code_verifier:verifier,client_id:client,resource,redirect_uri:callback}).toString())
   assert.equal(token.status,200)
-  const {access_token} = await token.json()
+  const tokens = await token.json()
+  assert.ok(tokens.access_token)
+  assert.equal('refresh_token' in tokens,refresh)
+  const renewal = await post(as.token_endpoint,new URLSearchParams({client_id:client,resource,
+    grant_type:'refresh_token',refresh_token:tokens.refresh_token || tokens.access_token}).toString())
+  const renewed = await renewal.json()
+  if (refresh) {
+    assert.equal(renewal.status,200)
+    assert.ok(renewed.access_token && renewed.refresh_token)
+  } else {
+    assert.equal(renewal.status,400)
+    assert.equal(renewed.error,'invalid_grant')
+    assert.ok(!renewed.access_token && !renewed.refresh_token)
+  }
+  const access_token = refresh ? renewed.access_token : tokens.access_token
   const sdk = new Client({name:'local',version:'1'})
   const responses = []
   await sdk.connect(new StreamableHTTPClientTransport(new URL(resource),{

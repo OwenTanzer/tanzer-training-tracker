@@ -41,7 +41,7 @@ export async function listen(clock=seconds) {
     activating = true // reserve this activation before the first await
     const bundle = await build({entryPoints:['worker.mjs'],bundle:true,write:false,
       format:'esm',conditions:['worker','workerd'],external:['node:*','cloudflare:*'],
-      define:{__FICTIONAL_TRIAL__:JSON.stringify({issuer,callback,until:deadline,pairing:true})}})
+      define:{__FICTIONAL_TRIAL__:JSON.stringify({issuer,callback,dynamic,until:deadline,pairing:true})}})
     const isolated = {modules:true,compatibilityDate:'2026-07-01',
       outboundService:()=>new Response(null,{status:403})}
     mf = new Miniflare(convertV4MiniflareOptions({host:'127.0.0.1',cf:false,workers:[
@@ -52,7 +52,7 @@ export async function listen(clock=seconds) {
       {...isolated,name:'private',serviceBindings:{ADMIN:{name:'pilot',entrypoint:'PilotOperator'}},
         script:`import { WorkerEntrypoint } from 'cloudflare:workers'
           export default class extends WorkerEntrypoint {
-            register(){return this.env.ADMIN.register()}
+            register(grants){return this.env.ADMIN.register(grants)}
             issue(client,challenge){return this.env.ADMIN.issue(client,'A',challenge)}
             revoke(id){return this.env.ADMIN.revoke(id)}
           }`},
@@ -62,7 +62,7 @@ export async function listen(clock=seconds) {
     operator = await mf.getWorker('private')
     if (dynamic) {
       registration = registrationWindow({issuer,callback,clock,deadline,
-        create:async()=>{ client = await operator.register(); return client }})
+        create:async grants=>{ client = await operator.register(grants); return client }})
     } else client = await operator.register()
     active = true
     return client

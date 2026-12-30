@@ -7,7 +7,7 @@ const trial = typeof __FICTIONAL_TRIAL__ === 'undefined' ? null : __FICTIONAL_TR
 const issuer = trial ? trial.issuer : 'https://pilot.invalid'
 const resource = issuer + '/mcp'
 const callback = trial ? trial.callback : 'https://client.invalid/callback'
-const auth = authorizationServer(issuer, resource)
+const auth = authorizationServer(issuer, resource, 300, trial?.dynamic)
 const deny = (status = 403) => new Response(null, { status })
 const now = () => Math.floor(Date.now() / 1000)
 
@@ -31,9 +31,13 @@ export class PilotOperator extends WorkerEntrypoint {
     return deny()
   }
 
-  async register() {
+  async register(grantTypes) {
     if (trial && !(now() < trial.until)) throw Error('Trial closed')
+    if (trial?.dynamic && !(grantTypes?.length === 1 && grantTypes[0] === 'authorization_code' ||
+        grantTypes?.length === 2 && grantTypes[0] === 'authorization_code' && grantTypes[1] === 'refresh_token'))
+      throw Error('Invalid registration policy')
     const client = await auth.getOAuthApi(this.env).createClient({
+      ...(trial?.dynamic ? {grantTypes} : {}),
       redirectUris: [callback], tokenEndpointAuthMethod: 'none', clientName: 'Pilot client',
     })
     return client.clientId

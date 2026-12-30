@@ -61,8 +61,8 @@ test('one public client, same issuer, consent still required and only S256 with 
   assert.equal((await local('/authorize')).status,403)
   assert.equal((await register(policy,{...json,host:'wrong.invalid'})).status,403)
   assert.equal((await register(policy,{...json,origin:'https://wrong.invalid'})).status,403)
-  assert.equal((await register({...policy,grant_types:undefined})).status,400)
-  assert.equal((await register({...policy,grant_types:['authorization_code']})).status,400)
+  for (const grant_types of [[],null,['refresh_token'],['authorization_code','authorization_code']])
+    assert.equal((await register({...policy,grant_types})).status,400)
   assert.equal((await register({...policy,client_secret:'ignored'})).status,400)
   const replies = await Promise.all([register(),register({...policy,client_name:'ignored',resource}),
     register({redirect_uris:[callback],token_endpoint_auth_method:'none',grant_types:policy.grant_types})])
@@ -70,6 +70,8 @@ test('one public client, same issuer, consent still required and only S256 with 
     assert.equal(reply.status,201)
     assert.equal(reply.headers.get('cache-control'),'no-store')
   }
+  assert.equal((await register({...policy,grant_types:undefined})).status,400)
+  assert.equal((await register({...policy,grant_types:['authorization_code']})).status,400)
   const result = await replies[0].json()
   const {client_id,client_id_issued_at} = result
   assert.ok(client_id && Number.isInteger(client_id_issued_at))
@@ -123,4 +125,32 @@ test('ambiguous creation failure closes registration permanently',async()=>{
   assert.equal(results[0].status,503)
   assert.equal(gate.open(),false)
   assert.equal((await gate.register(req())).status,404)
+})
+
+test('omission and explicit code-only share one ID and cannot upgrade',async t=>{
+  const {trial,register} = await fixture(t)
+  await trial.arm('muse')
+  const code = ['authorization_code']
+  const replies = await Promise.all([undefined,code].map(grant_types=>register({...policy,grant_types})))
+  const [first,second] = await Promise.all(replies.map(r=>r.json()))
+  assert.ok(first.client_id)
+  assert.deepEqual(first.grant_types,code)
+  assert.deepEqual(first,second)
+  assert.equal((await register()).status,400)
+})
+
+test('racing conflicting policies cannot share or replace the winning registration',async()=>{
+  for (const first of [undefined,policy.grant_types]) {
+    const calls = []
+    const gate = registrationWindow({issuer,callback,clock:()=>1,deadline:1801,
+      create:async grants=>{ calls.push(grants); return 'fictional' }})
+    const send = grant_types=>gate.register(Object.assign(
+      [Buffer.from(JSON.stringify({...policy,grant_types}))],{method:'POST',headers:json}))
+    const [accepted,conflict] = await Promise.all([send(first),send(first ? undefined : policy.grant_types)])
+    assert.equal(accepted.status,201)
+    assert.equal(conflict.status,400)
+    const expected = first ?? ['authorization_code']
+    assert.deepEqual((await accepted.json()).grant_types,expected)
+    assert.deepEqual(calls,[expected])
+  }
 })
