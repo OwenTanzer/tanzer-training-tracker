@@ -6,6 +6,8 @@ import { pathToFileURL } from 'node:url'
 import { createInterface } from 'node:readline'
 import { build } from 'esbuild'
 import { Miniflare, convertV4MiniflareOptions } from 'miniflare'
+import { registrationWindow } from './registration.mjs'
+import { verifiedCallback } from './registration-profiles.mjs'
 
 const paths = new Map([
   ['/.well-known/oauth-protected-resource/mcp',['GET']],
@@ -16,7 +18,7 @@ const reject = status => new Response(null,{status})
 const seconds = () => Math.floor(Date.now()/1000)
 
 export async function listen(clock=seconds) {
-  let mf, operator, issuer, client, grant, activating = false, active = false
+  let registration, mf, operator, issuer, client, grant, activating = false, active = false
   const pending = new Map()
   const deadline = clock()+1800
   let budget = 300
@@ -27,7 +29,10 @@ export async function listen(clock=seconds) {
     issuer = origin
   }
 
-  async function activate(callback) {
+  const activate = callback => initialise(callback,false)
+  const arm = async profile => initialise(verifiedCallback(profile),true)
+  async function initialise(callback,dynamic) {
+    if (dynamic && clock()+900>=deadline) throw Error('Registration unavailable')
     if (!issuer || activating || mf || clock()+900>deadline) throw Error('Activation unavailable')
     const target = new URL(callback)
     if (target.protocol!=='https:' || target.href!==callback || target.username || target.password ||
@@ -36,7 +41,7 @@ export async function listen(clock=seconds) {
     activating = true // reserve this activation before the first await
     const bundle = await build({entryPoints:['worker.mjs'],bundle:true,write:false,
       format:'esm',conditions:['worker','workerd'],external:['node:*','cloudflare:*'],
-      define:{__FICTIONAL_TRIAL__:JSON.stringify({issuer,callback,until:deadline,pairing:true})}})
+      define:{__FICTIONAL_TRIAL__:JSON.stringify({issuer,callback,dynamic,until:deadline,pairing:true})}})
     const isolated = {modules:true,compatibilityDate:'2026-07-01',
       outboundService:()=>new Response(null,{status:403})}
     mf = new Miniflare(convertV4MiniflareOptions({host:'127.0.0.1',cf:false,workers:[
@@ -47,7 +52,7 @@ export async function listen(clock=seconds) {
       {...isolated,name:'private',serviceBindings:{ADMIN:{name:'pilot',entrypoint:'PilotOperator'}},
         script:`import { WorkerEntrypoint } from 'cloudflare:workers'
           export default class extends WorkerEntrypoint {
-            register(){return this.env.ADMIN.register()}
+            register(grants){return this.env.ADMIN.register(grants)}
             issue(client,challenge){return this.env.ADMIN.issue(client,'A',challenge)}
             revoke(id){return this.env.ADMIN.revoke(id)}
           }`},
@@ -55,7 +60,10 @@ export async function listen(clock=seconds) {
     const db = await mf.getD1Database('PILOT_GRANTS','pilot')
     await db.prepare(await readFile('schema.sql','utf8')).run()
     operator = await mf.getWorker('private')
-    client = await operator.register()
+    if (dynamic) {
+      registration = registrationWindow({issuer,callback,clock,deadline,
+        create:async grants=>{ client = await operator.register(grants); return client }})
+    } else client = await operator.register()
     active = true
     return client
   }
@@ -82,6 +90,7 @@ export async function listen(clock=seconds) {
     if (req.headers.host!==new URL(issuer).host || req.headers['x-forwarded-proto']!=='https' ||
         req.headers.upgrade || (req.headers.origin && req.headers.origin!==issuer)) return reject(403)
     const path = req.url.split('?')[0]
+    if (active && registration && req.url==='/oauth/register') return registration.register(req)
     if (!paths.has(path) || (path!=='/authorize' && path!==req.url)) return reject(404)
     if (!paths.get(path).includes(req.method)) return reject(405)
     if (req.url.length>4096) return reject(414)
@@ -101,6 +110,7 @@ export async function listen(clock=seconds) {
       }})
       return reject(403)
     }
+    if (registration && !client && (path==='/authorize' || path==='/oauth/token')) return reject(403)
     const url = new URL(issuer+req.url)
     const headers = new Headers()
     for (const key of ['accept','content-type','origin','authorization','mcp-protocol-version']) {
@@ -114,6 +124,8 @@ export async function listen(clock=seconds) {
     }
     let body = req.method==='POST' ? Buffer.concat(chunks) : undefined
     if (path==='/authorize') {
+      if (registration && (url.searchParams.get('resource')!==issuer+'/mcp' ||
+          url.searchParams.get('scope')!=='training.logs:read')) return reject(403)
       if (url.searchParams.get('client_id')!==client) return reject(403)
       if (req.method==='POST') {
         const item = pending.get(grant?.code)
@@ -126,6 +138,9 @@ export async function listen(clock=seconds) {
       }
     }
     const response = await mf.dispatchFetch(url.href,{method:req.method,headers,body,redirect:'manual'})
+    if (path==='/.well-known/oauth-authorization-server' && response.ok && registration?.open()) {
+      return Response.json({...await response.json(),registration_endpoint:issuer+'/oauth/register'})
+    }
     if (path!=='/authorize' || req.method!=='GET' || !response.ok) return response
     for (const [key,item] of pending) if (item.until<=clock()) pending.delete(key)
     if (pending.size>=12 || grant) return reject(429)
@@ -162,7 +177,7 @@ export async function listen(clock=seconds) {
     pending.clear()
     await mf?.dispose()
   }
-  return {port:server.address().port,pin,activate,approve,revoke,close}
+  return {port:server.address().port,pin,activate,arm,approve,revoke,close}
 }
 
 if (process.argv[1] && import.meta.url===pathToFileURL(process.argv[1]).href) {
@@ -177,6 +192,9 @@ if (process.argv[1] && import.meta.url===pathToFileURL(process.argv[1]).href) {
       else if (/^approve [a-f0-9]{8}$/.test(line)) {
         await trial.approve(line.slice(8))
         console.log('Approved for one submission')
+      } else if (line.startsWith('arm-dcr ')) {
+        await trial.arm(line.slice(8))
+        console.log('Restricted registration armed')
       } else if (line.startsWith('activate ')) {
         console.log('Public client ID',await trial.activate(line.slice(9)))
       } else {
