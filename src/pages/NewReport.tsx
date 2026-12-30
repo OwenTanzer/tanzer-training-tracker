@@ -207,6 +207,15 @@ function NewReportForm() {
     setUploadedPictureUrl(null);
   }
 
+  async function confirmSubmission(report: TrainingReport) {
+    setWaiting(true);
+    await waitForReportSync();
+    if (!active.current || getStoreIdentity().generation !== draftOwner.generation) return false;
+    if (isReportServerConfirmed(report)) return true;
+    setSubmitError('Server save unconfirmed. Keep this form open. Save Log again to retry the same log.');
+    return false;
+  }
+
   async function handleSubmit(e: React.FormEvent) {
     e.preventDefault();
     if (initial.blocked) {
@@ -231,6 +240,14 @@ function NewReportForm() {
     try {
       let picture: string | null = uploadedPictureUrl;
       const owner = getStoreIdentity();
+      // A lost response can leave this exact submission on the server.
+      // Reconcile before updateReport can manufacture a new updatedDate.
+      if (recoveryReport && !serverConfirmed) {
+        if (!await confirmSubmission(recoveryReport)) return;
+        if (submittedVersion.current === startedVersion || editVersion.current !== startedVersion) return;
+        // Only newer entries need a second write, under the original ID.
+        setWaiting(false);
+      }
       if (pictureFile && !picture) {
         const blob = await compressImageToBlob(pictureFile);
         if (!active.current) return;
@@ -269,12 +286,7 @@ function NewReportForm() {
       submittedVersion.current = editVersion.current;
       setRecoveryReport({ ...report });
       if (!persisted) {
-        setWaiting(true);
-        await waitForReportSync();
-        if (!active.current || getStoreIdentity().generation !== owner.generation) return;
-        if (!isReportServerConfirmed(report)) {
-          setSubmitError('Server save unconfirmed. Keep this form open. Save Log again to retry the same log.');
-        }
+        await confirmSubmission(report);
         return;
       }
       draftCommitted.current = true;

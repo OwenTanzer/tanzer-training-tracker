@@ -83,7 +83,7 @@ let syncStatus: SyncStatus = 'idle';
 let engine: SyncEngine | null = null;
 let outboxFailure: string | null = null;
 export function useOutboxFailure() { return useSyncExternalStore(subscribe, () => outboxFailure); }
-// stage() has already started this flush. Join its read/write attempt.
+// Join a staged write or reconcile its unchanged snapshot on retry.
 export function waitForReportSync() { return engine?.flush(); }
 // Retain failed local writes across in-page expiry/logout, scoped to their
 // instructor. These snapshots are volatile, never evidence of device storage.

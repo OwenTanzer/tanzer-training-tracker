@@ -13,8 +13,9 @@ let browser;
 try {
   await vite.listen(); const origin = 'http://127.0.0.1:' + vite.httpServer.address().port;
   browser = await webkit.launch({ headless: true });
-  for (const width of [320, 390]) for (const mode of ['quota', 'failure', 'ack', 'offline', 'edit-during-ack', 'cleanup-failure']) {
-    if (width === 320 && ['quota', 'failure'].includes(mode)) continue;
+  for (const width of [320, 390]) for (const mode of ['lost-outbox', 'lost-both', 'lost-edit', 'quota', 'failure', 'ack', 'offline', 'edit-during-ack', 'cleanup-failure']) {
+    const lost = mode.startsWith('lost-');
+    if (width === 320 && (lost || ['quota', 'failure'].includes(mode))) continue;
     const context = await browser.newContext({ isMobile: true, hasTouch: true, viewport: { width, height: 844 } });
     const ids = [];
     let remote = structuredClone(fixture), writes = 0, release;
@@ -35,6 +36,7 @@ try {
         const data = req.postDataJSON();
         assert.equal(data.expectedUpdatedAt, String(writes + 1));
         remote = data.blob; body = { updatedAt: String(++writes + 1) };
+        if (lost && writes === 1) return route.abort();
       } else body = { blob: remote, updatedAt: String(writes + 1), sharedReports: [] };
       await route.fulfill({ json: body });
     });
@@ -50,7 +52,7 @@ try {
       }
       const original = Storage.prototype.setItem;
       Storage.prototype.setItem = function(key, value) {
-        if (mode === 'failure' && (key.startsWith('ttt:log-draft:') || key.includes(':outbox:'))) throw new DOMException('Denied', 'SecurityError');
+        if (['failure', 'lost-both', 'lost-edit'].includes(mode) && (key.startsWith('ttt:log-draft:') || key.includes(':outbox:'))) throw new DOMException('Denied', 'SecurityError');
         if (key.includes(':outbox:') || key.includes(':server-cache:')) throw new DOMException('Quota', 'QuotaExceededError');
         return original.call(this, key, value);
       };
@@ -111,6 +113,19 @@ try {
     }
     if (mode === 'edit-during-ack') await page.locator('textarea').fill('Latest unsent notes');
     release();
+    if (lost) {
+      await failed.waitFor();
+      assert.equal(writes, 1);
+      const first = structuredClone(remote.reports[0]);
+      assert.equal(await page.getByText(/Draft unavailable on this device/).count(), mode === 'lost-outbox' ? 0 : 1);
+      if (mode === 'lost-edit') await page.locator('textarea').fill('Latest unsent notes');
+      await page.getByRole('button', { name: 'Save Log', exact: true }).tap();
+      await Promise.race([page.waitForURL('**/dog/dog-1'), page.getByText('Your changes need attention', { exact: true }).waitFor()]);
+      assert(page.url().endsWith('/dog/dog-1'), 'retry must not create a conflict');
+      assert.equal(ids.length, mode === 'lost-edit' ? 2 : 1);
+      assert.equal(remote.reports[0].createdDate, first.createdDate);
+      if (mode !== 'lost-edit') assert.deepEqual(remote.reports[0], first);
+    }
     if (mode === 'failure') {
       await failed.waitFor();
       assert.equal(await page.locator('textarea').inputValue(), 'Test log');
@@ -128,7 +143,7 @@ try {
     assert.equal(new Set(ids).size, 1);
     assert.equal(await failed.count(), 0);
     assert.equal(await pending.count(), 0);
-    assert.equal(remote.reports[0].notes, mode === 'edit-during-ack' ? 'Latest unsent notes' : 'Test log');
+    assert.equal(remote.reports[0].notes, ['edit-during-ack','lost-edit'].includes(mode) ? 'Latest unsent notes' : 'Test log');
     await page.getByRole('link', {name: '+ New Training Log', exact:true}).waitFor();
     await page.screenshot({path: `/tmp/dog-ack-${width}-${mode}.png`, fullPage:true});
     await page.reload();
