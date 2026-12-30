@@ -6,7 +6,7 @@ For independent review only. No script here opens a tunnel. The test does not ne
 
 ## Offline reproduction
 
-Use Linux with rootless Podman, an existing trusted node:22-bookworm-slim image, Node 22 and the locked pilot dependencies. From prototypes/http-pilot run `npm ci --ignore-scripts`, then `bash check-loopback.sh`. The script mounts the six selected files, locked dependencies and Node public CA roots read-only, runs with network disabled and removes its temporary directory. The HTTP test connects only to the private loopback port. It simulates the public Host and [Cloudflare HTTPS header](https://developers.cloudflare.com/fundamentals/reference/http-request-headers/#x-forwarded-proto) without resolving the hostname. It exercises the real SDK, provider, approval cookie, code exchange, reads, revocation, denial and deadline. The existing fictional operator invitation never leaves the runtime.
+Use Linux with rootless Podman, an existing trusted node:22-bookworm-slim image, Node 22 and the locked pilot dependencies. From prototypes/http-pilot run `npm ci --ignore-scripts`, then `bash check-loopback.sh`. The script mounts the selected files, locked dependencies and Node public CA roots read-only, runs with network disabled and removes its temporary directory. The HTTP test connects only to the private loopback port. It simulates the public Host and [Cloudflare HTTPS header](https://developers.cloudflare.com/fundamentals/reference/http-request-headers/#x-forwarded-proto) without resolving the hostname. It exercises the real SDK, provider, approval cookie, code exchange, reads, revocation, denial and deadline. The existing fictional operator invitation never leaves the runtime.
 
 ## Decision before exposure
 
@@ -40,9 +40,43 @@ podman exec -it fictional-once /cloudflared tunnel --no-autoupdate \
 
    Give Nova only the temporary issuer origin and its paths /authorize, /oauth/token and /mcp (canonical resource), the training.logs:read scope and S256. Leave registration_url empty. Ask her to inspect setup without signing in and return only the exact callback URI and whether the hosted page accepts a public client ID with authentication method none or requires dynamic registration. Do not send an authorization URL, state, screenshots containing credentials or a secret.
 
-   If setup requires registration_url, client credentials or working authorization before revealing the callback, stop. Do not invent an endpoint. If DCR is confirmed, review a separate implementation limited to one operator-armed, single-use registration window with one exact verified HTTPS redirect URI, public client only, code plus S256 and this resource and scope. Reject additional redirects, metadata fetches, wildcards and unapproved grants. Registration alone must never authorize reads.
+   If the client requires dynamic registration, use the separately approved alternative below in place of static activation and manual client ID entry. Stop if the client requires a secret, an unverified callback or different metadata.
 
    Only after evidence review and explicit approval, with time left in the first 15 minutes, type `activate EXACT_CALLBACK` in terminal one. Require the verified canonical HTTPS callback without query, fragment, wildcard, credentials or custom port. This starts the existing private registration on the same socket. Verify unchanged issuer, endpoints and resource, and GET /mcp returning 405. Otherwise stop and repeat discovery under a newly approved URL. Never extend the 30-minute deadline.
 4. Share only the origin, /mcp URL and public client ID. The participant starts the connection and gives the operator the eight-character reference shown on the consent page over the verified coordination channel. Never share the page URL, cookies, code, token or verifier. Verify who initiated the request before typing `approve REFERENCE` in terminal one. The operator command is stdin only. Within five minutes the participant taps Allow. The browser must present its own Secure HttpOnly cookie, original request and same-origin form submission. The internal one-use invitation is attached only to that exchange. No reusable secret is sent to Nova.
 5. Verify two read tools, dog-1 and December 2026 skill counts 2, 4, 3. The agent can then write the fictional result into its Space. One approval per run, 15 minutes or 100 requests per grant, 12 pending transactions, 12 simultaneous connections, 16 KiB bodies, 60 requests/minute locally, 300 total and a 30-minute process deadline. A public caller can exhaust the trial. Stop instead of relaxing limits.
 6. Type `revoke` and verify 401 on the same bearer. Stop cloudflared in terminal two, type `stop` in terminal one and verify the container is gone and discovery is no longer served. On failure stop the dedicated container with `podman stop fictional-once`. Remove the client and disposable stage. Never reconnect a stale hostname. Do not retain request or token logs.
+
+## Optional restricted registration
+
+For offline review use `bash check-loopback.sh --registration-only`. This exercises the gateway and real local provider without a tunnel, approval or token exchange. A live trial requires separate authorization. Discovery and static activation have no registration endpoint.
+
+After pinning the origin, the operator can choose `arm-dcr muse` on private stdin instead of `activate EXACT_CALLBACK`. Only registration-profiles.mjs knows the verified callback. There is no remote arming or rearming path. The same pinned issuer advertises its registration_endpoint only while available. Use the following setup values with the pinned origin substituted for ISSUER. The helper takes space-delimited scopes. The hosted form and actual helper request body remain unverified.
+
+```json
+{
+  "authorization_url": "ISSUER/authorize",
+  "token_url": "ISSUER/oauth/token",
+  "registration_url": "ISSUER/oauth/register",
+  "resource": "ISSUER/mcp",
+  "scopes": "training.logs:read"
+}
+```
+
+Expected registration POST with Content-Type application/json
+
+```json
+{
+  "redirect_uris": ["https://agent.meta.ai/api/hatch/oauth/callback"],
+  "token_endpoint_auth_method": "none",
+  "grant_types": ["authorization_code", "refresh_token"],
+  "response_types": ["code"],
+  "scope": "training.logs:read"
+}
+```
+
+Both grant types must be explicit to match the provider's fixed public client policy. Optional response_types and scope default to the values shown. Optional resource must match the full MCP URL. A client_name of up to 80 characters is ignored. Other metadata is rejected. Never send cookies or credentials.
+
+The first valid request creates one ephemeral public client. Equivalent concurrent requests and retries return the same 201 metadata and public ID. Anyone can obtain this ID or exhaust the window. It conveys no access. Confirm the participant independently before any separately authorized pairing. Authorization still requires exact client, callback, resource, scope, state, S256 challenge, operator approval and browser consent.
+
+The window ends after 180 seconds, 16 attempts, an uncertain creation failure or when 15 minutes remain in the gateway, whichever comes first. Registration bodies are limited to 4 KiB. The client survives the registration window only within the original process lifetime. Stop the disposable runtime to discard all state. The gateway deadline and independent shutdown still apply.
