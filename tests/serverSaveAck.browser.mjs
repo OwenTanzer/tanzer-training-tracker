@@ -13,8 +13,10 @@ let browser;
 try {
   await vite.listen(); const origin = 'http://127.0.0.1:' + vite.httpServer.address().port;
   browser = await webkit.launch({ headless: true });
-  for (const width of [320, 390]) for (const mode of ['ack', 'offline', 'edit-during-ack', 'cleanup-failure']) {
-    const context = await browser.newContext({ viewport: { width, height: 844 } });
+  for (const width of [320, 390]) for (const mode of ['quota', 'failure', 'ack', 'offline', 'edit-during-ack', 'cleanup-failure']) {
+    if (width === 320 && ['quota', 'failure'].includes(mode)) continue;
+    const context = await browser.newContext({ isMobile: true, hasTouch: true, viewport: { width, height: 844 } });
+    const ids = [];
     let remote = structuredClone(fixture), writes = 0, release;
     const gate = new Promise(r => { release = r; });
     let signal; const requested = new Promise(r => { signal = r; });
@@ -25,35 +27,81 @@ try {
       let body;
       if (url.pathname.includes('account')) body = session;
       else if (req.method() === 'PUT') {
+        ids.push(req.postDataJSON().blob.reports[0].id);
         signal();
         if (mode === 'offline') return route.abort();
         await gate;
+        if (mode === 'failure' && ids.length === 1) return route.fulfill({ status: 500, json: {} });
         const data = req.postDataJSON();
         assert.equal(data.expectedUpdatedAt, String(writes + 1));
         remote = data.blob; body = { updatedAt: String(++writes + 1) };
       } else body = { blob: remote, updatedAt: String(writes + 1), sharedReports: [] };
       await route.fulfill({ json: body });
     });
-    await context.addInitScript(({ session }) => {
+    await context.addInitScript(({ session, mode }) => {
       sessionStorage.setItem('ttt:landing-seen', '1');
       localStorage.setItem('abbys-dog-chej:session', JSON.stringify(session));
+      if (mode === 'quota') {
+        localStorage.setItem('abbys-dog-chej:outbox:' + session.instructorId, JSON.stringify({
+          base: { reports: [] }, local: { reports: [] }, batchId: 'fictional', revision: '1',
+          deferred: [{ base: { reports: [] }, local: { reports: [] } }],
+        }));
+        return;
+      }
       const original = Storage.prototype.setItem;
       Storage.prototype.setItem = function(key, value) {
+        if (mode === 'failure' && (key.startsWith('ttt:log-draft:') || key.includes(':outbox:'))) throw new DOMException('Denied', 'SecurityError');
         if (key.includes(':outbox:') || key.includes(':server-cache:')) throw new DOMException('Quota', 'QuotaExceededError');
         return original.call(this, key, value);
       };
-    }, { session });
+    }, { session, mode });
     const page = await context.newPage(); page.setDefaultTimeout(15000);
     await page.goto(origin + '/dog/dog-1/report/new');
     await page.getByRole('heading', {name: 'New Training Log for Wisdom'}).waitFor();
+    if (mode === 'quota') {
+      const measurements = await page.evaluate(async () => {
+        const raw = localStorage.getItem('abbys-dog-chej:outbox:fixture-trainer');
+        const envelope = JSON.parse(raw);
+        let error;
+        for (const size of [65536, 512, 32]) {
+          for (let i = 0; i < 1024; i++) {
+            try { localStorage.setItem('fill-' + size + '-' + i, 'x'.repeat(size)); }
+            catch (e) { error = e.name; break; }
+          }
+        }
+        return { error, characters: raw.length, branches: envelope.deferred.length,
+          totalCharacters: Object.keys(localStorage).reduce((n, k) => n + k.length + localStorage.getItem(k).length, 0),
+          estimate: typeof navigator.storage?.estimate, persist: typeof navigator.storage?.persist,
+          persisted: await navigator.storage?.persisted?.().catch(() => 'unavailable') };
+      });
+      console.log('WebKit fixture', measurements);
+      assert.equal(measurements.error, 'QuotaExceededError');
+    }
     await page.locator('textarea').fill('Test log');
+    if (['quota','failure'].includes(mode)) await page.getByText(/Draft unavailable on this device/).waitFor();
     if (mode === 'cleanup-failure') await page.evaluate(() => {
       const original = Storage.prototype.removeItem;
       Storage.prototype.removeItem = function(key) { if (key.startsWith('ttt:log-draft:')) throw new Error('Device removal denied'); return original.call(this, key); };
     });
-    await page.getByRole('button', {name: 'Save Log', exact: true}).click();
+    await page.getByRole('button', {name: 'Save Log', exact: true}).tap();
     await requested;
-    await page.getByText('The device copy could not be stored.', {exact: false}).waitFor();
+    const pending = page.getByText(/Saving to the server[.] Keep this form open/);
+    const failed = page.getByText(/Server save unconfirmed/);
+    if (mode !== 'offline') {
+      await pending.waitFor();
+      assert.equal(await failed.count(), 0);
+      assert.equal(await page.locator('p.text-red-500').count(), 0);
+      if (['quota','failure'].includes(mode)) {
+        await page.getByText('Backup options', { exact: true }).tap();
+        const reason = mode === 'quota' ? 'QuotaExceededError' : 'SecurityError';
+        const details = await page.getByLabel('Log backup').innerText();
+        assert(details.includes('Draft storage · ' + reason));
+        assert(details.includes('Sync storage · ' + reason));
+        assert(details.includes('recovery copies ' + (mode === 'quota' ? 1 : 0)));
+        assert(!details.includes('Test log'));
+        await page.getByText('Backup options', { exact: true }).tap();
+      }
+    } else await failed.waitFor();
     assert(page.url().endsWith('/report/new'));
     assert.equal(await page.getByText('Current changes saved to server · device copy unavailable', {exact:true}).filter({visible:true}).count(), 0);
     if (mode === 'offline') {
@@ -63,6 +111,11 @@ try {
     }
     if (mode === 'edit-during-ack') await page.locator('textarea').fill('Latest unsent notes');
     release();
+    if (mode === 'failure') {
+      await failed.waitFor();
+      assert.equal(await page.locator('textarea').inputValue(), 'Test log');
+      await page.getByRole('button', { name: 'Save Log', exact: true }).tap();
+    }
     if (mode === 'edit-during-ack') {
       await page.getByText('Your earlier submitted version was saved to the server.', {exact:false}).waitFor();
       assert(page.url().endsWith('/report/new'));
@@ -72,6 +125,9 @@ try {
     await page.waitForURL('**/dog/dog-1');
     await page.getByText('Current changes saved to server · device copy unavailable', {exact:true}).filter({visible:true}).waitFor();
     assert.equal(remote.reports.length, 1);
+    assert.equal(new Set(ids).size, 1);
+    assert.equal(await failed.count(), 0);
+    assert.equal(await pending.count(), 0);
     assert.equal(remote.reports[0].notes, mode === 'edit-during-ack' ? 'Latest unsent notes' : 'Test log');
     await page.getByRole('link', {name: '+ New Training Log', exact:true}).waitFor();
     await page.screenshot({path: `/tmp/dog-ack-${width}-${mode}.png`, fullPage:true});

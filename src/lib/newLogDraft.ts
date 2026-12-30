@@ -1,3 +1,4 @@
+import { deviceWriteFailure } from './deviceWrite.ts';
 import { loadDraftPhoto, forgetDraftPhoto } from './draftPhotos.ts';
 import type { TrainingReport } from '../types';
 import { readBackupPicture } from './logBackup.ts';
@@ -88,13 +89,14 @@ export function restoreDraftPicture(picture: NewLogDraft['pictureFile']): File |
   const bytes = Uint8Array.from(atob(picture.dataUrl.split(',')[1]), c => c.charCodeAt(0));
   return new File([bytes], picture.name, { type: picture.type });
 }
-export function saveNewLogDraft(owner: string, dogId: string, draft: NewLogDraft): boolean {
+export function saveNewLogDraft(owner: string, dogId: string, draft: NewLogDraft, failed?: (detail: string) => void): boolean {
   const key = draftKey(owner, dogId);
   if (isDraftStale(owner, dogId)) return false;
   if (!volatileBases.has(key)) volatileBases.set(key, durableBytes(key));
   preparingDrafts.delete(key);
-  try { localStorage.setItem(key, JSON.stringify(draft)); memoryDrafts.delete(key); volatileBases.delete(key); return true; }
-  catch { memoryDrafts.set(key, structuredClone(draft)); return false; }
+  let value = '';
+  try { value = JSON.stringify(draft); localStorage.setItem(key, value); memoryDrafts.delete(key); volatileBases.delete(key); return true; }
+  catch (error) { memoryDrafts.set(key, structuredClone(draft)); failed?.(deviceWriteFailure(error, value.length)); return false; }
 }
 export function clearNewLogDraft(owner: string, dogId: string): boolean {
   if (isDraftStale(owner, dogId)) return false;

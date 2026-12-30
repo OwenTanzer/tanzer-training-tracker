@@ -13,6 +13,8 @@ import {
   getStoreIdentity,
   getSyncState,
   useReportServerConfirmed,
+  useOutboxFailure,
+  waitForReportSync,
   isReportServerConfirmed,
   createReport,
   useChecklistItems,
@@ -83,6 +85,9 @@ function NewReportForm() {
   const [uploadedPictureUrl, setUploadedPictureUrl] = useState<string | null>(initial.draft?.report.picture ?? null);
   const [pictureError, setPictureError] = useState<string | null>(null);
   const [saving, setSaving] = useState(false);
+  const [waiting, setWaiting] = useState(false);
+  const [draftFailure, setDraftFailure] = useState<string | null>(null);
+  const outboxFailure = useOutboxFailure();
   const [submitError, setSubmitError] = useState<string | null>(null);
   const [recoveryReport, setRecoveryReport] = useState<TrainingReport | null>(null);
   const serverConfirmed = useReportServerConfirmed(recoveryReport);
@@ -150,7 +155,8 @@ function NewReportForm() {
       retainPreparingDraft(draftOwner.instructorId, dogId, draft, pictureFile);
       setStaleDraft(true); setDraftStatus('failed'); return;
     }
-    const stored = saveNewLogDraft(draftOwner.instructorId, dogId, draft);
+    const stored = saveNewLogDraft(draftOwner.instructorId, dogId, draft, setDraftFailure);
+    if (stored) setDraftFailure(null);
     if (stored && previousPhotoKey.current !== photoKey) {
       if (previousPhotoKey.current) void forgetDraftPhoto(previousPhotoKey.current);
       previousPhotoKey.current = photoKey;
@@ -263,9 +269,12 @@ function NewReportForm() {
       submittedVersion.current = editVersion.current;
       setRecoveryReport({ ...report });
       if (!persisted) {
-        setSubmitError(
-          "The device copy could not be stored. Waiting for server confirmation; keep this form open. Retry Save uses the same log.",
-        );
+        setWaiting(true);
+        await waitForReportSync();
+        if (!active.current || getStoreIdentity().generation !== owner.generation) return;
+        if (!isReportServerConfirmed(report)) {
+          setSubmitError('Server save unconfirmed. Keep this form open. Save Log again to retry the same log.');
+        }
         return;
       }
       draftCommitted.current = true;
@@ -282,7 +291,7 @@ function NewReportForm() {
       );
     } finally {
       inFlight.current = false;
-      if (active.current) setSaving(false);
+      if (active.current) { setSaving(false); setWaiting(false); }
     }
   }
 
@@ -519,9 +528,12 @@ function NewReportForm() {
       </p>}
         {serverConfirmed && submittedVersion.current !== editVersion.current && <p role="status" className="text-sm text-emerald-700">Your earlier submitted version was saved to the server. Save Log again to submit your latest edits.</p>}
         {submitError && !serverConfirmed && <p className="text-sm text-red-500">{submitError}</p>}
-        {saving && <p role="status" className="text-sm">Preparing this log. If you change its entries, review them and Save Log again when this attempt finishes.</p>}
+        {waiting && !serverConfirmed && <p role="status" className="text-sm">Saving to the server. Keep this form open until confirmed.</p>}
+        {saving && !waiting && <p role="status" className="text-sm">Preparing this log. If you change its entries, review them and Save Log again when this attempt finishes.</p>}
         {(recoveryReport || pictureError || draftStatus === 'failed' || photoState === 'failed') && <details aria-label="Log backup" className="space-y-2 rounded-md border border-amber-500 p-3 text-sm">
           <summary>Backup options</summary>
+          {draftFailure && <p>Draft storage · {draftFailure}</p>}
+          {outboxFailure && <p>Sync storage · {outboxFailure}</p>}
           <p>Keep this page open. You can download this log’s current entries and selected picture as a backup. This does not save or sync the log in the app.</p>
           <p>The file contains your notes. Keep it private; recovery from it needs review, not automatic import.</p>
           {pictureFile && <div className="space-y-2">
@@ -532,7 +544,7 @@ function NewReportForm() {
               catch { setBackupMessage('Could not download the picture. Keep this page open and retry.'); }
             }}>Download selected picture</button>
           </div>}
-          <button type="button" disabled={backupBusy || saving} onClick={() => void handleBackup()} className="rounded-md border px-3 py-2 disabled:opacity-50">
+          <button type="button" disabled={backupBusy || (saving && !waiting)} onClick={() => void handleBackup()} className="rounded-md border px-3 py-2 disabled:opacity-50">
             {backupBusy ? 'Preparing backup…' : 'Download this log backup'}
           </button>
           {backupMessage && <p role="status">{backupMessage}</p>}
